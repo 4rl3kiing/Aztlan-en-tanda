@@ -16,7 +16,9 @@ CREATE TABLE IF NOT EXISTS aztlan_participant_phones (tanda_id text NOT NULL, ph
 CREATE INDEX IF NOT EXISTS aztlan_charge_attempts_operation_idx ON aztlan_charge_attempts(operation_id);
 INSERT INTO aztlan_state(id,data) VALUES (1,'{}'::jsonb) ON CONFLICT (id) DO NOTHING;`;
 async function ensureSchema(client: PoolClient): Promise<void> {
-  if (!schemaReady) schemaReady = client.query(DDL).then(() => undefined);
+  // Si el DDL falla (p. ej. sin permiso CREATE) no se queda guardado el error:
+  // la siguiente petición lo vuelve a intentar.
+  if (!schemaReady) schemaReady = client.query(DDL).then(() => undefined, (e) => { schemaReady = null; throw e; });
   await schemaReady;
 }
 function emptyState(): DbShape {
@@ -30,8 +32,11 @@ function constraintRows(db: DbShape): Rows {
   const attempts = new Map<string, string>();
   for (const a of db.chargeAttempts) attempts.set(a.id, JSON.stringify([a.idempotencyKey, a.transactionId, a.operationId, a.status, a.expiresAt]));
   const phones = new Map<string, string>();
-  for (const p of db.participants.filter((x) => x.status !== "abandonado")) phones.set(JSON.stringify([p.tandaId, p.phone]), p.id);
-  for (const w of db.waitlist) phones.set(JSON.stringify([w.tandaId, w.phone]), w.id);
+  // Un teléfono repetido en la misma tanda (integrante o lista de espera) es
+  // un error de lógica: se aborta la transacción en vez de juntarlo en silencio.
+  const addPhone = (key: string, id: string) => { if (phones.has(key) && phones.get(key) !== id) throw new Error("Teléfono duplicado en la tanda."); phones.set(key, id); };
+  for (const p of db.participants.filter((x) => x.status !== "abandonado")) addPhone(JSON.stringify([p.tandaId, p.phone]), p.id);
+  for (const w of db.waitlist) addPhone(JSON.stringify([w.tandaId, w.phone]), w.id);
   return { webhooks, attempts, phones };
 }
 /** Aplica solo la diferencia entre el estado anterior y el nuevo: antes se

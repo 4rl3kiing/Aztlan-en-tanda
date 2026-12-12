@@ -4,6 +4,9 @@ import { safeEqual } from "./auth";
 
 /** Días que tiene el comprador para calificar después de pagar. */
 export const RATING_DAYS = 7;
+/** Una misma cuenta bancaria solo califica un puesto una vez en este plazo:
+ * pagarse ventas a uno mismo no basta para inflar el promedio. */
+export const SAME_ACCOUNT_DAYS = 30;
 
 /** Enlace firmado por venta: HMAC del id de la venta con el secreto del
  * servidor. Solo existe para ventas pagadas, y no se guarda en la base. */
@@ -19,6 +22,10 @@ export function checkRatingAccess(db: DbShape, saleId: string, token: string): R
   if (sale.status !== "pagado" || !sale.paidAt) return { ok: false, status: 409, error: "Solo se califica una compra ya pagada con CoDi." };
   if (Date.now() - new Date(sale.paidAt).getTime() > RATING_DAYS * 864e5) return { ok: false, status: 410, error: "Este enlace venció: se califica dentro de los 7 días posteriores a la compra." };
   if (db.ratings.some((r) => r.saleId === saleId)) return { ok: false, status: 409, error: "Esta compra ya fue calificada." };
+  const fp = sale.payerFp;
+  if (fp && db.ratings.some((r) => r.vendorId === sale.vendorId && r.payerFp === fp && Date.now() - new Date(r.createdAt).getTime() < SAME_ACCOUNT_DAYS * 864e5)) {
+    return { ok: false, status: 409, error: "Esta cuenta ya calificó este puesto en los últimos 30 días." };
+  }
   return { ok: true, sale };
 }
 /** Comentario como texto plano, sin caracteres de control, máximo 140. */

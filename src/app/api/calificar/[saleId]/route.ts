@@ -33,7 +33,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ saleId:
     const saved = await withDbLock((db) => {
       const check = checkRatingAccess(db, saleId, String(body.t ?? ""));
       if (!check.ok) throw new HttpError(check.status, check.error);
-      const rating: Rating = { id: uid("rat"), vendorId: check.sale.vendorId, saleId, stars: stars as Rating["stars"], comment, createdAt: new Date().toISOString() };
+      const rating: Rating = { id: uid("rat"), vendorId: check.sale.vendorId, saleId, stars: stars as Rating["stars"], comment, payerFp: check.sale.payerFp ?? null, createdAt: new Date().toISOString() };
       db.ratings.push(rating);
       const vendor = db.vendors.find((v) => v.id === check.sale.vendorId);
       appendAudit(db, null, "calificacion", `Calificación verificada de ${stars} estrella(s) para ${vendor?.stallName ?? "un puesto"} (compra de $${check.sale.amount} pagada por CoDi)`, { puesto: vendor?.stallName ?? null, estrellas: stars });

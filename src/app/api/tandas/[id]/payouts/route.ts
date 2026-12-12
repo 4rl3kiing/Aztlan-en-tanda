@@ -32,6 +32,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       if (turn > 1 && !db.payouts.some((o) => o.tandaId === id && o.turn === turn - 1)) throw new HttpError(409, `Primero registra la entrega del turno #${turn - 1}: las bolsas se entregan en orden.`);
       const recipient = db.participants.find((p) => p.id === status.recipientId)!;
       const theirs = db.payments.filter((p) => p.participantId === recipient.id);
+      // Quien recibe el turno T debe tener pagadas todas sus cuotas hasta T,
+      // también las de reposición: quien entra de la lista de espera no cobra
+      // la bolsa sin haber puesto su parte.
+      if (theirs.some((p) => p.status === "pendiente" && p.installmentNumber >= 1 && p.installmentNumber <= turn)) throw new HttpError(409, `${recipient.name} debe sus cuotas hasta el turno #${turn} (incluidas las de reposición): la bolsa se entrega cuando las pague.`);
       if (theirs.some((p) => isOverdue(detail.tanda, p))) throw new HttpError(409, `${recipient.name} tiene cuotas atrasadas: la bolsa se entrega cuando se ponga al corriente.`);
       if (pendingAlerts(db, recipient.id).length) throw new HttpError(409, `Hay una alerta de cuenta sin revisar para ${recipient.name}: autorízala o recházala antes de entregar la bolsa.`);
       if (detail.tanda.guaranteeEnabled && theirs.find((p) => p.installmentNumber === 0)?.status !== "pagado") throw new HttpError(409, `${recipient.name} todavía no deja su garantía: es requisito para recibir la bolsa.`);

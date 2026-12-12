@@ -4,6 +4,7 @@ import { hashSecretCode, isSameOrigin } from "@/lib/auth";
 import { uid, withDbLock } from "@/lib/db";
 import { handle, readJson, requireRate, clientIp, HttpError } from "@/lib/http";
 import { deliverOtp, otpDeliveryConfigured } from "@/lib/otp-delivery";
+const OTP_PER_DAY = 10;
 export async function POST(req: Request) {
   return handle(async () => {
     if (!isSameOrigin(req)) return NextResponse.json({ error: "Origen no permitido." }, { status: 403 });
@@ -15,6 +16,12 @@ export async function POST(req: Request) {
     if (!otpDeliveryConfigured()) return NextResponse.json({ error: "La entrega de códigos no está configurada." }, { status: 503 });
     const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
     await withDbLock((db) => {
+      // Tope diario por teléfono guardado en la base (no en memoria): sobrevive
+      // reinicios y varias instancias. 10 códigos × 5 intentos = 50 intentos al día.
+      const now = Date.now(); const key = `otp-day:${phone}`;
+      const day = db.loginAttempts.find((a) => a.key === key && a.resetAt > now);
+      if (day && day.count >= OTP_PER_DAY) throw new HttpError(429, "Demasiados códigos pedidos para este teléfono hoy. Intenta mañana.");
+      if (day) day.count++; else { db.loginAttempts = db.loginAttempts.filter((a) => a.key !== key); db.loginAttempts.push({ key, count: 1, resetAt: now + 864e5 }); }
       db.otpChallenges = db.otpChallenges.filter((c) => c.phone !== phone);
       db.otpChallenges.push({ id: uid("otp"), phone, codeHash: hashSecretCode(`otp:${phone}`, code), expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(), attempts: 0, consumedAt: null, createdAt: new Date().toISOString() });
     });

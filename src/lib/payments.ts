@@ -110,6 +110,7 @@ export function applyPayment(db: DbShape, ev: PaymentEvent, opts: ApplyOptions):
     verifiedBy: ev.verifiedBy ?? (isMockMode() ? "demo" as const : "webhook" as const), mode: isMockMode() ? "demo" as const : "real" as const,
   };
   if (sale) {
+    sale.payerFp = ev.payerAccount?.fp ?? null;
     const vendor = db.vendors.find((v) => v.id === sale.vendorId);
     const entry = appendAudit(db, null, "cobro", `Cobro de $${amount} en ${vendor?.stallName ?? "un puesto"} confirmado por CoDi`, { puesto: vendor?.stallName ?? null, monto: amount, transaccion: ev.transactionId.slice(-8) });
     createReceipt(db, { ...evidence, kind: "cobro", operationId: sale.id, tandaId: null, participantId: null, concept: sale.description, payee: vendor ? `${vendor.stallName} (${vendor.name})` : "Puesto", payer: null, payerBank: ev.payerAccount?.bank ?? null, payerLast4: ev.payerAccount?.last4 ?? null, terms: null, audit: { seq: entry.seq, hash: entry.hash }, reference: null });

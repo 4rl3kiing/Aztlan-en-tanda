@@ -50,7 +50,7 @@ Que una tanda se pueda organizar y pagar por completo desde el celular, con la m
 | Antifraude | Huella de la cuenta bancaria que paga (sin guardar la CLABE), alertas por cuenta de otra persona o cuenta ya usada con otro celular, autorización de la organizadora e historial ligado a la cuenta |
 | App instalable | Se instala desde el navegador del celular en Android y iPhone (PWA), con ícono, pantalla completa, barra inferior y accesos directos; sin tiendas de apps |
 | Cobros del tianguis | Modo tianguis con teclado grande (monto → QR en dos toques), cobro al celular, corte del día y aviso de pagos dobles |
-| Operación | PostgreSQL transaccional, configuración que no arranca si falta algo, 122 pruebas automáticas, modo demo sin dinero real (también desde el celular por un enlace HTTPS) |
+| Operación | PostgreSQL transaccional, configuración que no arranca si falta algo, 127 pruebas automáticas, modo demo sin dinero real (también desde el celular por un enlace HTTPS) |
 
 ### Fuera de alcance por ahora
 
@@ -80,7 +80,7 @@ Nadie en el tianguis ni en la tanda familiar trae una computadora. Por eso Aztla
 
 ![Modo tianguis en el celular](docs/modo-tianguis.png)
 
-**Calificaciones verificadas.** Después de cada cobro, la pantalla del vendedor muestra un QR para que el cliente lo califique de 1 a 5 estrellas con la cámara de su celular, sin crear cuenta. Solo puede calificar quien pagó: el enlace va firmado (HMAC) para esa venta pagada, sirve una sola vez y vence en 7 días. Antes de comprar, cualquiera escanea el **QR del puesto** y ve su perfil público: promedio, número de calificaciones verificadas, ventas cobradas con CoDi, desde cuándo cobra y los comentarios recientes. Para inflar su calificación, un vendedor tendría que pagarse ventas reales a sí mismo, una por cada estrella.
+**Calificaciones verificadas.** Después de cada cobro, la pantalla del vendedor muestra un QR para que el cliente lo califique de 1 a 5 estrellas con la cámara de su celular, sin crear cuenta. Solo puede calificar quien pagó: el enlace va firmado (HMAC) para esa venta pagada, sirve una sola vez y vence en 7 días. Antes de comprar, cualquiera escanea el **QR del puesto** y ve su perfil público: promedio, número de calificaciones verificadas, ventas cobradas con CoDi, desde cuándo cobra y los comentarios recientes. Para inflar su calificación, un vendedor tendría que pagarse ventas reales a sí mismo, y cada cuenta bancaria califica un mismo puesto una sola vez cada 30 días (cuando Pey informa la cuenta de origen).
 
 ![Calificar una compra y perfil público del puesto](docs/calificaciones.png)
 
@@ -94,7 +94,7 @@ El mayor riesgo de una tanda no es técnico: es que alguien **reciba la bolsa en
 | "Yo nunca acepté eso" | **Acuerdo digital:** cada integrante lee y acepta el acuerdo exacto de su lugar (cuánto paga, cuándo recibe, qué pasa si se atrasa o sale). Se guarda la fecha y la huella SHA-256 del texto. Sin aceptarlo no puede pagar. |
 | Invitar a alguien poco cumplido | **Historial de puntualidad:** al escribir el celular de la persona, la organizadora ve qué porcentaje de sus cuotas pagó a tiempo en tandas anteriores, cuántas lleva atrasadas y si se le ha usado la garantía. Con riesgo alto, la app sugiere darle uno de los últimos turnos. |
 | Entregar la bolsa a quien no ha cumplido | **Reglas de entrega:** las bolsas se entregan en orden, solo cuando el turno está completo, a quien va al corriente y ya dejó su garantía. |
-| Registros alterados o discusiones | **Bitácora verificable:** cada alta, acuerdo, garantía, pago, entrega, baja y reembolso queda en un registro encadenado con SHA-256: cada entrada incluye la huella de la anterior. Si alguien modifica o borra una entrada, la cadena deja de coincidir y la pantalla lo marca. |
+| Registros alterados o discusiones | **Bitácora verificable:** cada alta, acuerdo, garantía, pago, entrega, baja y reembolso queda en un registro encadenado con SHA-256: cada entrada incluye la huella de la anterior. Si alguien modifica o borra una entrada intermedia, la cadena deja de coincidir y la pantalla lo marca. Los integrantes ven la bitácora de su tanda, sin los datos de cuenta ni las alertas antifraude, que son solo para la organizadora. |
 | QR alterado o enviado por foto | **Verificación en el banco:** junto al QR, la pantalla dice qué debe mostrar la app bancaria antes de confirmar: beneficiario, monto, concepto y referencia. El QR se genera en el servidor con la API de Pey, nunca a partir de datos del navegador, y el webhook rechaza un pago con otro importe, referencia o concepto. Para pagar desde el celular se recomienda la solicitud CoDi directa, que no usa QR. |
 | Pagos duplicados | Un mismo pago nunca se aplica dos veces (idempotencia por `webhook-id` y `transactionId`), y un QR pagado dos veces queda como **pago por devolver**, no como cuota extra. |
 | Se va con la bolsa y vuelve con otro chip o correo | **Huella de la cuenta bancaria:** el aviso de pago de Pey trae la cuenta desde la que se pagó. La app no guarda la CLABE: guarda una huella cifrada (HMAC-SHA256), el banco y los últimos 4 dígitos. Un celular o un correo se cambian por $100; la cuenta del banco no. Si una cuenta ya se usó con otro celular, la organizadora recibe una **alerta** con el historial de esa persona ("recibió la bolsa y dejó de pagar") y la puntualidad se combina entre ambos celulares. |
@@ -249,6 +249,8 @@ scripts-*.mjs     demo local y pruebas de punta a punta
 - Webhook con firma Standard Webhooks, ventana de 5 minutos y verificación de cuenta, importe, referencia y concepto.
 - Cookies `__Host-`, CSP con nonce, origen verificado en cada cambio, límites de intentos y de tamaño de las peticiones.
 - Configuración fail-closed: en producción la aplicación no arranca sin HTTPS, PostgreSQL, credenciales de Pey y proxy de confianza.
+- Auditoría de seguridad del 12 de diciembre de 2026 (revisión propia más una revisión independiente): se corrigieron, con prueba automática, la CSP que en `next start` bloqueaba el JavaScript de páginas prerenderizadas, la entrega de bolsa a quien entra de la lista de espera sin pagar sus reposiciones, el reembolso doble de la cuota cubierta con garantía, datos de cuenta visibles para otros integrantes en la bitácora y valores de ejemplo aceptados como secretos de producción. También se agregaron HSTS en producción, tope diario de códigos SMS por teléfono guardado en la base, una calificación por cuenta y puesto cada 30 días, poda del estado en PostgreSQL y acciones de CI fijadas por commit.
+- Límites conocidos: la bitácora y los comprobantes detectan cambios hechos fuera de la aplicación, pero quien administra el servidor y la base podría recalcular la cadena o quitar las últimas entradas; el siguiente paso es anclar la huella más reciente fuera del sistema (por ejemplo, enviarla a los integrantes). Los límites por IP viven en memoria por instancia. La demo pública muestra el código SMS en pantalla y usa datos ficticios.
 - Las respuestas nunca incluyen teléfonos completos ni referencias internas de pago; la bitácora tampoco guarda teléfonos. De las cuentas bancarias solo se guarda una huella HMAC, el banco y los últimos 4 dígitos.
 
 ## Pruebas
@@ -259,14 +261,15 @@ npm run build
 npm test
 ```
 
-122 verificaciones de punta a punta: cobros, idempotencia, pagos dobles, webhook con el formato exacto de la documentación de Pey (`datePaid` en segundos, `codiQrId`, prefijo `(dev)` del sandbox), código SMS, invitaciones, acuerdo digital, garantía, reglas de entrega, bitácora (incluida una alterada a propósito, que se detecta), huella de cuenta y alertas antifraude (incluido un webhook real con la misma CLABE desde dos celulares), calificaciones verificadas (enlace firmado, una por compra, sin pagar no se califica), comprobantes (integridad, acceso, enlace firmado y clave de rastreo del aviso real de Pey), permisos entre integrantes, rotación, salida con reposición y reembolso, app instalable (manifest e íconos) y configuración fail-closed, incluido el modo de demo pública. Corren en GitHub Actions en cada cambio. El adaptador de PostgreSQL también se probó contra PostgreSQL 16.
+127 verificaciones de punta a punta: cobros, idempotencia, pagos dobles, webhook con el formato exacto de la documentación de Pey (`datePaid` en segundos, `codiQrId`, prefijo `(dev)` del sandbox), código SMS, invitaciones, acuerdo digital, garantía, reglas de entrega, bitácora (incluida una alterada a propósito, que se detecta), huella de cuenta y alertas antifraude (incluido un webhook real con la misma CLABE desde dos celulares), calificaciones verificadas (enlace firmado, una por compra, sin pagar no se califica), comprobantes (integridad, acceso, enlace firmado y clave de rastreo del aviso real de Pey), permisos entre integrantes (incluida la bitácora sin datos de cuenta de otros), rotación, salida con reposición y reembolso, entrega de la bolsa bloqueada a quien entra de la lista de espera sin pagar sus reposiciones, app instalable (manifest e íconos) y configuración fail-closed, incluido el modo de demo pública. Corren en GitHub Actions en cada cambio. El adaptador de PostgreSQL también se probó contra PostgreSQL 16.
 
 ## Pasar a producción
 
 1. **PostgreSQL:** crear la base, definir `DATABASE_URL` y `DATABASE_SSL=1`, y aplicar `migrations/001_init.sql`.
 2. **Pey:** `PEY_MOCK=0`, `PEY_API_KEY`, `PEY_API_KEY_ID` y `PEY_WEBHOOK_SECRET`; registrar `https://<tu-dominio>/api/webhooks/pey` y hacer una prueba de $1.
-3. **Hosting HTTPS** detrás de un proxy, con `APP_URL` y `AZTLAN_TRUST_PROXY=1` (más `AZTLAN_PROXY_HOPS` si hay varios proxies).
-4. **SMS:** `AZTLAN_OTP_DELIVERY=webhook` con `AZTLAN_OTP_WEBHOOK_URL` y `AZTLAN_OTP_WEBHOOK_SECRET`. La aplicación manda `{ phone, code }` firmado con HMAC en el encabezado `X-Aztlan-Signature`.
+3. **Secretos propios:** `AZTLAN_ADMIN_PASSWORD` (20+ caracteres) y `AZTLAN_SESSION_SECRET` (32+) generados para ti; la aplicación rechaza los valores de la demo y de `.env.example`.
+4. **Hosting HTTPS** detrás de un proxy, con `APP_URL` y `AZTLAN_TRUST_PROXY=1` (más `AZTLAN_PROXY_HOPS` si hay varios proxies).
+5. **SMS:** `AZTLAN_OTP_DELIVERY=webhook` con `AZTLAN_OTP_WEBHOOK_URL` y `AZTLAN_OTP_WEBHOOK_SECRET`. La aplicación manda `{ phone, code }` firmado con HMAC en el encabezado `X-Aztlan-Signature`.
 
 Todas las variables están explicadas en `.env.example`.
 

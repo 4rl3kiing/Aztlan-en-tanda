@@ -252,6 +252,20 @@ try {
   check("Marca reembolso de quien salió", refundB.status === 200 && refundB.data.amount === 50);
   const refundAgain = await request("POST", "/api/refunds", { participantId: mB.data.participant.id }, cookie);
   check("No marca dos veces el mismo reembolso", refundAgain.status === 409);
+  // Quien entra de la lista de espera a un turno ya cubierto por los demás no
+  // cobra la bolsa con sus cuotas de reposición sin pagar.
+  const tx = await request("POST", "/api/tandas", { organizerName: "Test", groupName: "Tanda Reposición", amountPerTurn: 40, members: 2, cadence: "semanal", startDate: "2027-02-01" }, cookie);
+  const xA = await request("POST", `/api/tandas/${tx.data.tanda.id}/join`, { name: "Paga Todo", phone: "5561616161" }, cookie);
+  const xB = await request("POST", `/api/tandas/${tx.data.tanda.id}/join`, { name: "Se Va", phone: "5562626262" }, cookie);
+  const xC = await request("POST", `/api/tandas/${tx.data.tanda.id}/join`, { name: "Entra Después", phone: "5563636363" }, cookie);
+  for (const [m, n] of [[xA, 2], [xB, 1]]) for (let i = 0; i < n; i++) {
+    const p = await request("POST", `/api/tandas/${tx.data.tanda.id}/pay`, { participantId: m.data.participant.id, method: "qr" }, cookie);
+    await request("POST", `/api/attempts/${p.data.charge.attemptId}/simulate`, {}, cookie);
+  }
+  const xOut1 = await request("POST", `/api/tandas/${tx.data.tanda.id}/payouts`, { turn: 1, method: "efectivo", reference: "" }, cookie);
+  const xLeave = await request("POST", `/api/tandas/${tx.data.tanda.id}/abandon`, { participantId: xB.data.participant.id }, cookie);
+  const xOut2 = await request("POST", `/api/tandas/${tx.data.tanda.id}/payouts`, { turn: 2, method: "efectivo", reference: "" }, cookie);
+  check("El que entra de la espera no cobra la bolsa sin pagar sus reposiciones", xC.data.status === "waitlisted" && xOut1.status === 201 && xLeave.status === 200 && xOut2.status === 409 && /reposición/.test(xOut2.data.error ?? ""));
   // Garantía: se paga primero, cubre un atraso una sola vez y la bolsa solo se entrega a quien va al corriente.
   const past = new Date(Date.now() - 21 * 864e5).toISOString().slice(0, 10);
   const tg = await request("POST", "/api/tandas", { organizerName: "Test", groupName: "Tanda Garantía", amountPerTurn: 80, members: 2, cadence: "semanal", startDate: past, guarantee: true }, cookie);

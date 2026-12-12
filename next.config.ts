@@ -6,6 +6,8 @@ const nextConfig: NextConfig = {
       { key: "X-Frame-Options", value: "DENY" },
       { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
       { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+      // Solo en producción: los navegadores ignoran HSTS en http, y en local estorbaría.
+      ...(process.env.NODE_ENV === "production" ? [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }] : []),
       // CSP con nonce la pone src/proxy.ts (sin script-src 'unsafe-inline').
     ] }];
   },

@@ -27,6 +27,11 @@ try{
   r=await fetch("http://127.0.0.1:3105/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json",Origin:"https://demo.example.test",Host:"demo.example.test"},body:JSON.stringify({password:baseEnv.AZTLAN_ADMIN_PASSWORD})});
   check("Demo pública con Pey real falla cerrado",r.status===503);
   server.kill("SIGTERM"); await new Promise(r=>setTimeout(r,1000));
+  // Valores de ejemplo públicos (README/.env.example) no sirven fuera de la demo.
+  server=await start(3106,{AZTLAN_ADMIN_PASSWORD:"cambia-esta-contrasena-larga",AZTLAN_SESSION_SECRET:"cambia-este-secreto-aleatorio-de-32-o-mas",NODE_ENV:"development",PEY_MOCK:"0",APP_URL:"https://example.test",AZTLAN_ALLOW_JSON_DEMO:"1",AZTLAN_TRUST_PROXY:"1",PEY_API_KEY:"fake",PEY_API_KEY_ID:"key-1",PEY_WEBHOOK_SECRET:"whsec_"+Buffer.alloc(32,1).toString("base64")},temp);
+  r=await fetch("http://127.0.0.1:3106/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json",Origin:"https://example.test"},body:JSON.stringify({password:"cambia-esta-contrasena-larga"})});
+  check("Contraseña y secreto de ejemplo se rechazan en producción",r.status===503);
+  server.kill("SIGTERM"); await new Promise(r=>setTimeout(r,1000));
   // Webhook real firmado: apiKeyId/concepto/importe/método y secreto corto
   const secret="whsec_"+Buffer.alloc(32,7).toString("base64");
   const db={vendors:[],sales:[{id:"sal_2",vendorId:"ven_1",description:"Despensa QR",amount:320,status:"pendiente",numRef:"7654321",transactionId:null,chargeMethod:"qr",activeAttemptId:"att_2",paidAt:null,createdAt:new Date().toISOString()},{id:"sal_1",vendorId:"ven_1",description:"Venta real",amount:150,status:"pendiente",numRef:"1234567",transactionId:"txn-real-1",chargeMethod:"qr",activeAttemptId:"att_1",paidAt:null,createdAt:new Date().toISOString()}],tandas:[],participants:[],payments:[],waitlist:[],processedWebhooks:[],chargeAttempts:[{id:"att_1",kind:"cobro",operationId:"sal_1",tandaId:null,participantId:null,method:"qr",amount:150,numRef:"1234567",concept:"Venta real",idempotencyKey:"idem-1",transactionId:"txn-real-1",phoneHash:null,status:"pendiente",expiresAt:new Date(Date.now()+3600_000).toISOString(),createdAt:new Date().toISOString(),paidAt:null},{id:"att_2",kind:"cobro",operationId:"sal_2",tandaId:null,participantId:null,method:"qr",amount:320,numRef:"7654321",concept:"Despensa QR",idempotencyKey:"idem-2",transactionId:null,qrId:"35a13c183a",phoneHash:null,status:"pendiente",expiresAt:new Date(Date.now()+3600_000).toISOString(),createdAt:new Date().toISOString(),paidAt:null}],participantAccounts:[],otpChallenges:[],invitations:[],revokedSessions:[],loginAttempts:[],seeded:false};
@@ -80,6 +85,12 @@ try{
   check("Misma cuenta con otro celular genera alerta de cuenta compartida",tbDetail.accountAlerts?.some((a)=>a.kind==="cuenta_compartida"&&a.participantName==="Roberto"&&a.linked?.[0]?.name==="Beto"));
   check("Se guarda solo banco y terminación de la cuenta",tbDetail.participants?.find((p)=>p.name==="Beto")?.account?.last4==="8901" && !JSON.stringify(tbDetail).includes(sharedClabe));
   check("El historial de Roberto se liga con el de Beto",tbDetail.participants?.find((p)=>p.name==="Roberto")?.reliability?.linkedPhones===1);
+  // Un integrante ve la bitácora, pero no los datos de cuenta ni las alertas antifraude.
+  const ppay=`${exp}.${crypto.randomBytes(16).toString("base64url")}.participant.${Buffer.from("5511111111").toString("base64url")}`;
+  const ptoken=`${ppay}.${crypto.createHmac("sha256",baseEnv.AZTLAN_SESSION_SECRET).update(ppay).digest("base64url")}`;
+  const pAudit=await fetch("http://127.0.0.1:3102/api/tandas/tnd_b/audit",{headers:{Cookie:`__Host-aztlan_participant_session=${ptoken}`}}).then(r=>r.json());
+  const adminAudit=await fetch("http://127.0.0.1:3102/api/tandas/tnd_b/audit",{headers:{Cookie:`__Host-aztlan_session=${token}`}}).then(r=>r.json());
+  check("Integrante no ve banco, terminación ni alertas de otros en la bitácora",pAudit.entries?.length===adminAudit.entries?.length && pAudit.entries.length>0 && !JSON.stringify(pAudit).includes("8901") && JSON.stringify(adminAudit).includes("8901"));
   const tampered=await fetch("http://127.0.0.1:3102/api/tandas/tnd_a/audit",{headers:{Cookie:`__Host-aztlan_session=${token}`}}).then(r=>r.json());
   check("Bitácora alterada se detecta",tampered.integrity?.valid===false && tampered.integrity?.brokenAt===1);
   // IP real: el primer X-Forwarded-For lo inventa el cliente; cuenta el del proxy

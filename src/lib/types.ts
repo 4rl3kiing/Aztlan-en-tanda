@@ -39,6 +39,9 @@ export interface Sale {
   chargeMethod?: "qr" | "push" | null;
   activeAttemptId?: string | null;
   paidAt: string | null;
+  /** Huella (HMAC) de la cuenta que pagó, si Pey la informa. Limita las
+   * calificaciones a una por cuenta y puesto cada 30 días. */
+  payerFp?: string | null;
   createdAt: string;
 }
 
@@ -241,6 +244,7 @@ export interface Rating {
   saleId: string;
   stars: 1 | 2 | 3 | 4 | 5;
   comment: string | null;
+  payerFp?: string | null;
   createdAt: string;
 }
 export interface ParticipantAccount { id: string; phone: string; createdAt: string; }

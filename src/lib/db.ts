@@ -210,7 +210,7 @@ export function loadDb(): DbShape {
 }
 export async function readDb(): Promise<DbShape> {
   assertAppConfiguration();
-  if (process.env.DATABASE_URL) return readPostgresState();
+  if (process.env.DATABASE_URL) return normalizeDb(await readPostgresState());
   return loadDb();
 }
 export function saveDb(db: DbShape): void {
@@ -229,7 +229,9 @@ export function saveDb(db: DbShape): void {
  */
 export async function withDbLock<T>(operation: (db: DbShape) => Promise<T> | T): Promise<T> {
   assertAppConfiguration();
-  if (process.env.DATABASE_URL) return withPostgresState(operation);
+  // Misma poda que el modo JSON (códigos vencidos, sesiones revocadas
+  // caducadas, intentos de login viejos) para que el estado no crezca sin fin.
+  if (process.env.DATABASE_URL) return withPostgresState((db) => { Object.assign(db, normalizeDb(db)); return operation(db); });
   const lockPath = `${DB_PATH}.lock`;
   const ownerPath = path.join(lockPath, "owner");
   const token = crypto.randomUUID();
@@ -561,7 +563,9 @@ export function abandonAndPromote(
   // Lo que ya pagó con dinero real se le debe devolver; las cuotas de
   // reposición del integrante que entra cubren ese reembolso.
   participant.refundOwed = db.payments
-    .filter((p) => p.participantId === participant.id && p.status === "pagado" && p.paidAt)
+    // La cuota cubierta con la garantía no salió de su bolsillo: ya está
+    // contada como garantía y no se devuelve dos veces.
+    .filter((p) => p.participantId === participant.id && p.status === "pagado" && p.paidAt && !p.coveredByGuarantee)
     .reduce((sum, p) => sum + p.amount, 0);
   cancelActiveAttempts(db, participant.id);
   appendAudit(db, tanda.id, "baja", `${participant.name} salió de la tanda (turno #${freedTurnOrder}); reembolso registrado: $${participant.refundOwed}`, { integrante: participant.name, turno: freedTurnOrder, reembolso: participant.refundOwed });
