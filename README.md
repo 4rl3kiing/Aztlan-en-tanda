@@ -2,7 +2,7 @@
 
 **La tanda de siempre, sin perseguir a nadie.**
 
-Aplicación web que lleva la tanda familiar a **CoDi**: cada integrante paga su cuota desde la app de su banco, **Pey** confirma el pago con un webhook firmado y la aplicación lleva la rotación, los atrasos, las entregas de la bolsa y los reembolsos. Incluye un módulo de cobros con QR para el tianguis y la tienda de abarrotes.
+App para celular (se instala desde un enlace, en Android y iPhone) que lleva la tanda familiar a **CoDi**: cada integrante paga su cuota desde la app de su banco, **Pey** confirma el pago con un webhook firmado y la aplicación lleva la rotación, los atrasos, las entregas de la bolsa y los reembolsos. Incluye un módulo de cobros con QR para el tianguis y la tienda de abarrotes.
 
 Proyecto para el **Hackatón México 2026 de Pey** · Next.js 16 · API de Pey (CoDi QR, CoDi push, webhooks y transacciones).
 
@@ -45,11 +45,13 @@ Que una tanda se pueda organizar y pagar por completo desde el celular, con la m
 | Integrantes | Acceso con celular y código SMS, invitaciones de un solo uso, lista de espera, salida con reembolso |
 | Organizadora | Panel de tandas, cobro a cada integrante, registro de entregas de la bolsa y de reembolsos |
 | Confianza y cumplimiento | Garantía de una cuota, acuerdo digital con huella SHA-256, historial de puntualidad entre tandas, entrega en orden y solo a quien va al corriente, bitácora encadenada |
-| Cobros del tianguis | Cobro único por QR o push, corte del día y aviso de pagos dobles |
-| Operación | PostgreSQL transaccional, configuración que no arranca si falta algo, 91 pruebas automáticas, modo demo sin dinero real |
+| App instalable | Se instala desde el navegador del celular en Android y iPhone (PWA), con ícono, pantalla completa, barra inferior y accesos directos; sin tiendas de apps |
+| Cobros del tianguis | Modo tianguis con teclado grande (monto → QR en dos toques), cobro al celular, corte del día y aviso de pagos dobles |
+| Operación | PostgreSQL transaccional, configuración que no arranca si falta algo, 94 pruebas automáticas, modo demo sin dinero real (también desde el celular por un enlace HTTPS) |
 
 ### Fuera de alcance por ahora
 
+- APK en Play Store y app en App Store: la app instalable ya cubre Android y iPhone; empaquetarla para las tiendas (Capacitor o TWA) no requiere rehacerla.
 - Recordatorios automáticos por SMS o WhatsApp antes de cada vencimiento (la regla de atrasos ya existe; falta el envío).
 - Varias organizadoras con cuentas propias: hoy hay un acceso de organizador para toda la instalación.
 - Entrega de la bolsa por transferencia automática: hoy la organizadora la hace por su cuenta y la registra en la aplicación.
@@ -60,6 +62,20 @@ Que una tanda se pueda organizar y pagar por completo desde el celular, con la m
 ### Estado
 
 El código está completo y probado en **modo demo** (cobros simulados con la misma regla de conciliación que los reales). La integración sigue la documentación oficial de Pey, pero **todavía no se ha probado con credenciales ni dinero reales**. Para producción falta provisionar PostgreSQL, la cuenta de Pey, el hosting HTTPS y un proveedor de SMS (ver [Pasar a producción](#pasar-a-producción)).
+
+## Cómo se usa: una app en el celular
+
+Nadie en el tianguis ni en la tanda familiar trae una computadora. Por eso Aztlan en Tanda es una **app que se instala desde un enlace**, sin pasar por la Play Store ni por la App Store:
+
+1. Se abre el enlace en el celular (Chrome en Android, Safari en iPhone).
+2. **Android:** aparece el aviso "Instala Aztlan en Tanda" → **Instalar**. **iPhone:** la app explica los tres toques: Compartir → **Agregar a inicio** → Agregar.
+3. Queda el ícono **Tanda** en la pantalla de inicio. Abre a pantalla completa, con barra inferior y accesos directos (mantén presionado el ícono: *Cobrar en el tianguis*, *Mis tandas*).
+
+**Quien compra o quien paga su cuota no necesita instalar nada:** paga con la app de su banco escaneando el QR o aceptando la solicitud CoDi que le llega.
+
+**Modo tianguis** (`/cobrar`): el vendedor marca el monto en un teclado grande, toca **Cobrar** y le muestra el QR al cliente. La pantalla cambia sola a "¡Pago recibido!" y queda lista para el siguiente cliente, con el total cobrado del día arriba. Si el cliente no puede escanear, se le manda la solicitud a su celular.
+
+![Modo tianguis en el celular](docs/modo-tianguis.png)
 
 ## Confianza y cumplimiento
 
@@ -114,7 +130,8 @@ El mayor riesgo de una tanda no es técnico: es que alguien **reciba la bolsa en
 
 | Función | Dónde | Detalle |
 | --- | --- | --- |
-| Nuevo cobro | `/cobros` | Qué se vendió, monto, vendedor y puesto. |
+| Modo tianguis | `/cobrar` | Teclado grande: monto, tipo de venta con un toque y **Cobrar**. QR en pantalla o solicitud al celular del cliente; recuerda el puesto y muestra el total del día. |
+| Nuevo cobro detallado | `/cobros` | Qué se vendió, monto, vendedor y puesto. |
 | Cobrar | `/cobros/[id]` | QR en pantalla o solicitud CoDi al celular del cliente, con cuenta regresiva. |
 | Corte del día | `/cobros` | Lo cobrado, lo pendiente y el total, por fecha, más los pagos dobles por devolver. |
 
@@ -149,6 +166,21 @@ Abre http://localhost:3000. Cada arranque de `npm run demo` carga datos de ejemp
 - **Organizadora:** entra en `/login` con la contraseña `demo-organizador-2026`. Verás la *Tanda Familia Hernández* (8 personas, $500 por semana, con garantía): turnos 1 y 2 entregados y turno 3 atrasado porque falta Beto, que además trae historial de retrasos de una tanda anterior.
 - **Integrante:** entra en `/entrar` con el celular `5555556677` (Lupe), en otra ventana de incógnito. En modo demo el código SMS aparece en pantalla. Lupe todavía no acepta el acuerdo, así que es lo primero que verá.
 - Los pagos se confirman con **"Simular pago (demo)"**, que aplica la misma regla de conciliación que el webhook real.
+- **Modo tianguis:** entra como organizadora y abre `/cobrar`.
+
+### Probarla e instalarla en tu celular
+
+Para instalar la app hace falta un enlace HTTPS. Con un túnel gratuito se abre la demo de tu computadora desde el celular:
+
+```bash
+# Terminal 1: crea el túnel y copia la URL https://….trycloudflare.com que aparece
+npx cloudflared tunnel --url http://localhost:3000
+
+# Terminal 2: arranca la demo con esa URL
+npm run demo -- --publico https://xxxx.trycloudflare.com
+```
+
+Abre esa URL en el celular, entra y toca **Instalar** (Android) o Compartir → **Agregar a inicio** (iPhone). Usa la misma URL también en la computadora. Este modo solo funciona con pagos simulados: con Pey real o en producción la app se niega a arrancar.
 
 ## Cómo usa la API de Pey
 
@@ -164,6 +196,7 @@ Cada pago se aplica una sola vez (idempotencia por `webhook-id` y `transactionId
 ## Arquitectura
 
 - **Next.js 16 (App Router):** pantallas en React y API en route handlers, en el mismo proyecto.
+- **App instalable (PWA):** `src/app/manifest.ts`, íconos para Android (incluido el adaptable) e iPhone, pantalla completa y aviso de instalación (`beforeinstallprompt` en Android, instrucciones en iPhone).
 - **Datos:** PostgreSQL transaccional (`DATABASE_URL`, `migrations/001_init.sql`) con restricciones únicas para teléfono por tanda, intentos de cobro y webhooks. Para la demo local, un archivo JSON con bloqueo.
 - **Cobros en tres fases:** se reserva el intento dentro de la transacción, se llama a Pey fuera del bloqueo y se confirma en otra transacción. Así no hay cargos duplicados ni bloqueos largos.
 - **Una sola regla de conciliación** (`src/lib/payments.ts`) para el webhook, la verificación contra Pey y el simulador de la demo.
@@ -172,8 +205,8 @@ Cada pago se aplica una sola vez (idempotencia por `webhook-id` y `transactionId
 
 ```
 src/
-  app/            pantallas (/, /entrar, /mis-tandas, /tanda/[id], /tandas, /cobros…) y API (/api/…)
-  components/     encabezado, logotipo, acceso por SMS y pantalla de cobro CoDi
+  app/            pantallas (/, /entrar, /mis-tandas, /tanda/[id], /tandas, /cobrar, /cobros…), API (/api/…) y manifest de la app
+  components/     encabezado, barra inferior, aviso de instalación, logotipo, acceso por SMS y pantalla de cobro CoDi
   lib/            Pey, conciliación, reglas de la tanda, autenticación, base de datos
 migrations/       esquema de PostgreSQL
 scripts-*.mjs     demo local y pruebas de punta a punta
@@ -195,7 +228,7 @@ npm run build
 npm test
 ```
 
-91 verificaciones de punta a punta: cobros, idempotencia, pagos dobles, webhook con el formato exacto de la documentación de Pey (`datePaid` en segundos, `codiQrId`, prefijo `(dev)` del sandbox), código SMS, invitaciones, acuerdo digital, garantía, reglas de entrega, bitácora (incluida una alterada a propósito, que se detecta), permisos entre integrantes, rotación, salida con reposición y reembolso, y configuración fail-closed. Corren en GitHub Actions en cada cambio. El adaptador de PostgreSQL también se probó contra PostgreSQL 16.
+94 verificaciones de punta a punta: cobros, idempotencia, pagos dobles, webhook con el formato exacto de la documentación de Pey (`datePaid` en segundos, `codiQrId`, prefijo `(dev)` del sandbox), código SMS, invitaciones, acuerdo digital, garantía, reglas de entrega, bitácora (incluida una alterada a propósito, que se detecta), permisos entre integrantes, rotación, salida con reposición y reembolso, app instalable (manifest e íconos) y configuración fail-closed, incluido el modo de demo pública. Corren en GitHub Actions en cada cambio. El adaptador de PostgreSQL también se probó contra PostgreSQL 16.
 
 ## Pasar a producción
 

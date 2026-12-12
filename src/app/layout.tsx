@@ -1,6 +1,8 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { AppHeader } from "@/components/AppHeader";
+import { BottomNav } from "@/components/BottomNav";
+import { InstallPrompt } from "@/components/InstallPrompt";
 import "./globals.css";
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
@@ -9,6 +11,17 @@ const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"]
 export const metadata: Metadata = {
   title: "Aztlan en Tanda — tandas y cobros con CoDi",
   description: "La tanda de toda la vida, ahora con CoDi: cada quien paga desde su banco, la rotación se lleva sola y nadie tiene que perseguir a nadie.",
+  applicationName: "Aztlan en Tanda",
+  appleWebApp: { capable: true, title: "Tanda", statusBarStyle: "default" },
+  icons: { apple: "/apple-touch-icon.png" },
+  formatDetection: { telephone: false },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#0a553c",
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -16,8 +29,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="es" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col">
         <AppHeader />
-        <div className="flex-1">{children}</div>
-        <footer className="border-t border-stone-200 px-5 py-6 text-center text-xs text-stone-500">
+        <InstallPrompt />
+        <div className="flex-1 pb-20 sm:pb-0">{children}</div>
+        <BottomNav />
+        <footer className="border-t border-stone-200 px-5 py-6 pb-24 text-center text-xs text-stone-500 sm:pb-6">
           Aztlan en Tanda · Hackatón México 2026 · Cobros con CoDi a través de Pey
         </footer>
       </body>

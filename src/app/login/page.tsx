@@ -1,20 +1,22 @@
 "use client";
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { api } from "@/lib/ui";
 
-export default function LoginPage() {
+function LoginForm() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const router = useRouter();
+  const nextParam = useSearchParams().get("next") ?? "";
+  const next = /^\/[a-z-]*$/.test(nextParam) ? nextParam : "/tandas";
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setLoading(true); setError("");
     const r = await api("/api/auth/login", { method: "POST", body: { password } });
     setLoading(false);
     if (!r.ok) { setError(r.data.error ?? "No se pudo iniciar sesión."); return; }
-    router.replace("/tandas"); router.refresh();
+    router.replace(next); router.refresh();
   }
   return (
     <main className="mx-auto max-w-md px-5 py-12">
@@ -30,4 +32,8 @@ export default function LoginPage() {
       <p className="mt-4 text-center text-sm text-stone-600">¿Eres integrante de una tanda? <Link href="/entrar" className="font-semibold text-jade-700 underline">Entra con tu celular</Link></p>
     </main>
   );
+}
+
+export default function LoginPage() {
+  return <Suspense><LoginForm /></Suspense>;
 }

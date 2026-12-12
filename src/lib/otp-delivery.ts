@@ -1,11 +1,11 @@
 import crypto from "node:crypto";
-import { isLocalAppUrl, isMockMode } from "./config";
+import { isDemoEnvironment } from "./config";
 /** Entrega OTP: proveedor externo por webhook firmado, o demo local explícita.
  * Nunca devuelve el código en una respuesta API. */
 export async function deliverOtp(phone: string, code: string): Promise<void> {
   const mode = process.env.AZTLAN_OTP_DELIVERY;
   if (mode === "demo") {
-    if (!isMockMode() || !isLocalAppUrl()) throw new Error("config");
+    if (!isDemoEnvironment()) throw new Error("config");
     console.info(`[OTP demo] teléfono ${phone.slice(0,2)}******${phone.slice(-2)} código ${code}`);
     return;
   }
@@ -25,7 +25,7 @@ export async function deliverOtp(phone: string, code: string): Promise<void> {
 }
 export function otpDeliveryConfigured(): boolean {
   const mode = process.env.AZTLAN_OTP_DELIVERY;
-  if (mode === "demo") return isMockMode() && isLocalAppUrl();
+  if (mode === "demo") return isDemoEnvironment();
   if (mode === "webhook") return !!process.env.AZTLAN_OTP_WEBHOOK_URL && (process.env.AZTLAN_OTP_WEBHOOK_SECRET?.length ?? 0) >= 16;
   return false;
 }

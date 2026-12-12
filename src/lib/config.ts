@@ -3,7 +3,17 @@ const LOCAL_HOSTS = new Set(["localhost","127.0.0.1","::1","[::1]"]);
 export function appUrl(): URL | null { try { return process.env.APP_URL ? new URL(process.env.APP_URL) : null; } catch { return null; } }
 export function isLocalAppUrl(): boolean { const u=appUrl(); return !u || LOCAL_HOSTS.has(u.hostname); }
 export function isMockMode(): boolean { return process.env.PEY_MOCK === "1"; }
+/** Demo pública: la app se abre desde un celular por un túnel HTTPS para
+ * instalarla y grabar la demo. Solo con pagos simulados (PEY_MOCK=1) y fuera
+ * de NODE_ENV=production; cualquier otra combinación falla cerrado. */
+export function isPublicDemo(): boolean {
+  const u = appUrl();
+  return process.env.AZTLAN_PUBLIC_DEMO === "1" && process.env.PEY_MOCK === "1" && process.env.NODE_ENV !== "production" && !!u && u.protocol === "https:" && !LOCAL_HOSTS.has(u.hostname);
+}
+/** Modo demo con datos y código SMS en pantalla: local, o demo pública. */
+export function isDemoEnvironment(): boolean { return isMockMode() && (isLocalAppUrl() || isPublicDemo()); }
 export function isProductionLike(): boolean {
+  if (isPublicDemo()) return false;
   return process.env.NODE_ENV === "production" || process.env.PEY_MOCK === "0" || (!!appUrl() && !isLocalAppUrl());
 }
 export function secureCookieEnabled(): boolean {
@@ -15,7 +25,7 @@ export function jsonDemoAllowed(): boolean {
   if (process.env.DATABASE_URL) return false;
   if (process.env.NODE_ENV === "production") return false;
   if (process.env.AZTLAN_ALLOW_JSON_DEMO === "1") return true;
-  return isMockMode() && isLocalAppUrl();
+  return isDemoEnvironment();
 }
 export function assertAppConfiguration(): void {
   const mode = process.env.PEY_MOCK;
@@ -24,6 +34,7 @@ export function assertAppConfiguration(): void {
   if (!process.env.AZTLAN_SESSION_SECRET || process.env.AZTLAN_SESSION_SECRET.length < 32) throw new ConfigError("config");
   const url = appUrl();
   if (process.env.APP_URL && !url) throw new ConfigError("config");
+  if (process.env.AZTLAN_PUBLIC_DEMO === "1" && !isPublicDemo()) throw new ConfigError("config");
   if (isProductionLike()) {
     if (!url || url.protocol !== "https:" || LOCAL_HOSTS.has(url.hostname)) throw new ConfigError("config");
     if (mode === "1") throw new ConfigError("config");

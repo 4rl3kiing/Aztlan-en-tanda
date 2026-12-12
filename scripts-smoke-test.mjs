@@ -40,6 +40,10 @@ try {
   }
   if (!ready) throw new Error("Next dev server no respondió a tiempo.");
 
+  const manifest = await fetch(BASE + "/manifest.webmanifest").then((r) => r.json()).catch(() => ({}));
+  check("App instalable: manifest con nombre, pantalla completa e íconos", manifest.name === "Aztlan en Tanda" && manifest.display === "standalone" && manifest.icons?.some((i) => i.sizes === "512x512" && i.purpose === "maskable"));
+  const icon = await fetch(BASE + "/icon-512.png");
+  check("Ícono de la app disponible", icon.status === 200 && (icon.headers.get("content-type") ?? "").includes("image/png"));
   const anonymous = await request("GET", "/api/cobros");
   check("API rechaza solicitudes anónimas", anonymous.status === 401);
   const unauthWebhook = await request("POST", "/api/webhooks/pey", { type: "codi.qr.payment_received", transactionId: "fake" });

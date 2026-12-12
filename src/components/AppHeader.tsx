@@ -1,18 +1,13 @@
 "use client";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Logo } from "./Logo";
 import { api } from "@/lib/ui";
-
-type Me = { role: "admin" | "participant" | null; demo: boolean; phone?: string };
+import { useMe } from "./useMe";
 
 export function AppHeader() {
-  const [me, setMe] = useState<Me | null>(null);
+  const me = useMe();
   const router = useRouter();
-  const pathname = usePathname();
-  // Se vuelve a consultar al cambiar de página: tras entrar o salir el menú se actualiza.
-  useEffect(() => { void api<Me>("/api/auth/me").then((r) => setMe(r.ok ? r.data : { role: null, demo: false })); }, [pathname]);
   async function logout() {
     await api("/api/auth/logout", { method: "POST", body: {} });
     router.replace("/"); router.refresh();
@@ -28,10 +23,11 @@ export function AppHeader() {
         <Link href="/" aria-label="Inicio"><Logo /></Link>
         <nav className="flex items-center gap-1 text-sm font-medium">
           {me?.role === "admin" && (<>
-            <Link href="/tandas" className="rounded-full px-3 py-2 hover:bg-stone-100">Tandas</Link>
-            <Link href="/cobros" className="rounded-full px-3 py-2 hover:bg-stone-100">Cobros</Link>
+            <Link href="/cobrar" className="hidden rounded-full px-3 py-2 hover:bg-stone-100 sm:inline-block">Cobrar</Link>
+            <Link href="/tandas" className="hidden rounded-full px-3 py-2 hover:bg-stone-100 sm:inline-block">Tandas</Link>
+            <Link href="/cobros" className="hidden rounded-full px-3 py-2 hover:bg-stone-100 sm:inline-block">Corte</Link>
           </>)}
-          {me?.role === "participant" && <Link href="/mis-tandas" className="rounded-full px-3 py-2 hover:bg-stone-100">Mis tandas</Link>}
+          {me?.role === "participant" && <Link href="/mis-tandas" className="hidden rounded-full px-3 py-2 hover:bg-stone-100 sm:inline-block">Mis tandas</Link>}
           {me?.role ? (
             <button onClick={() => void logout()} className="rounded-full border border-stone-300 px-3 py-2 hover:bg-stone-100">Salir</button>
           ) : me ? (<>

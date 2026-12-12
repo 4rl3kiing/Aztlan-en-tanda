@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { InstallPrompt } from "@/components/InstallPrompt";
 
 const names = ["Rosa", "Luis", "Ana", "Beto", "Lupe", "Toño", "Mari", "Paco"];
 
@@ -81,6 +82,19 @@ export default function Home() {
               <li>✓ Detección de pagos dobles para devolverlos</li>
             </ul>
           </div>
+        </div>
+        <div className="mt-10 grid items-center gap-6 rounded-3xl bg-jade-900 p-6 text-white sm:grid-cols-[1.3fr_1fr] sm:p-8">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-cempa-400">Sin tiendas de apps</p>
+            <h2 className="mt-1 text-2xl font-bold">Llévala en tu celular</h2>
+            <p className="mt-2 text-jade-100">Abre este enlace en tu celular y toca <strong>Instalar</strong>. Queda con su ícono en tu pantalla de inicio y abre como cualquier app, en Android y en iPhone. Para el tianguis: <strong>Cobrar</strong> abre directo el teclado de cobro.</p>
+            <div className="mt-4 [&_.btn]:bg-cempa-400 [&_.btn]:text-jade-900 [&_.btn:hover]:bg-cempa-500 [&_p]:text-jade-100"><InstallPrompt inline /></div>
+          </div>
+          <ul className="space-y-2 text-sm text-jade-100">
+            <li>📲 Android: Chrome muestra <strong>Instalar app</strong></li>
+            <li>🍎 iPhone: Safari → Compartir → <strong>Agregar a inicio</strong></li>
+            <li>🧾 Quien compra no instala nada: paga con la app de su banco</li>
+          </ul>
         </div>
         <p className="mt-8 text-center text-sm text-stone-500">El dinero viaja de banco a banco por CoDi a través de Pey. La app crea los cobros, confirma cada pago con un webhook firmado y lleva las cuentas.</p>
       </section>
