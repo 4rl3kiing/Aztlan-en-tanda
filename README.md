@@ -8,6 +8,14 @@ Proyecto para el **Hackatón México 2026 de Pey** · Next.js 16 · API de Pey (
 
 ![Portada de Aztlan en Tanda](docs/portada.png)
 
+## En 30 segundos
+
+- **El problema:** la tanda es una de las formas más comunes de ahorrar en las familias mexicanas, pero vive en una libreta, en capturas de pantalla por WhatsApp y en la memoria de la organizadora. Su riesgo de siempre es que alguien reciba la bolsa y deje de pagar.
+- **La solución:** una app que se instala desde un enlace en cualquier celular. Cada cuota se paga con **CoDi** desde la app del banco, **Pey** la confirma con un aviso firmado y la aplicación lleva la rotación, los atrasos, las entregas y los reembolsos. Nadie persigue a nadie.
+- **Lo que la distingue:** no solo cobra. Está diseñada para **que la tanda se cumpla**: garantía de una cuota, acuerdo digital con huella, historial de puntualidad, reglas de entrega que la app hace cumplir, huella de la cuenta bancaria contra quien regresa con otro chip, bitácora encadenada y un comprobante automático de cada peso que se mueve.
+- **Y para el tianguis:** un modo de cobro con teclado grande (monto → QR en dos toques), calificaciones que solo puede dejar quien pagó y el corte del día listo para imprimir.
+- **Hecha con cuidado:** 127 pruebas automáticas de punta a punta, configuración que se niega a arrancar si falta algo, y una auditoría de seguridad desde varios ángulos antes de la entrega ([ver abajo](#seguridad-y-auditoría)).
+
 ---
 
 ## Descripción
@@ -65,6 +73,22 @@ Que una tanda se pueda organizar y pagar por completo desde el celular, con la m
 ### Estado
 
 El código está completo y probado en **modo demo** (cobros simulados con la misma regla de conciliación que los reales). La integración sigue la documentación oficial de Pey, pero **todavía no se ha probado con credenciales ni dinero reales**. Para producción falta provisionar PostgreSQL, la cuenta de Pey, el hosting HTTPS y un proveedor de SMS (ver [Pasar a producción](#pasar-a-producción)).
+
+## Cómo pensamos cada decisión
+
+Cada función nació de una pregunta concreta sobre cómo funciona una tanda de verdad. Así se fue construyendo:
+
+| Pregunta | Decisión |
+| --- | --- |
+| ¿Quién la va a usar? | Tianguistas, amas de casa, abuelitas, compañeros de trabajo: gente que no trae computadora. Por eso es **una app que se instala desde un enlace**, sin tiendas de apps, y quien solo paga no instala nada: usa la app de su banco. |
+| ¿Cómo se paga sin fricción? | Con **CoDi**, el sistema de Banxico que ya está en las apps de los bancos, a través de la API de Pey. El dinero va de banco a banco: la aplicación nunca lo toca. |
+| ¿Cómo se sabe que alguien pagó? | Con el **aviso firmado de Pey**, nunca con una captura. Se verifica la firma, la cuenta, el importe, la referencia y el concepto. Si el aviso no llega, la consulta directa a Pey sirve de respaldo. |
+| ¿Qué pasa si alguien se va con la bolsa? | Garantía, acuerdo digital, historial de puntualidad y **reglas de entrega que la app hace cumplir**: la bolsa no se entrega a quien no va al corriente. |
+| ¿Y si vuelve con otro chip? | Un celular o un correo cambian por $100; la cuenta del banco no. La app guarda una **huella cifrada de la cuenta** (no la CLABE) y avisa a la organizadora. |
+| ¿Y si alguien se sale a la mitad? | Quien entra de la lista de espera **repone las cuotas ya cerradas** antes de poder recibir, y a quien sale se le calcula su reembolso al peso. |
+| ¿Y si el cliente dice que no pagó? | **Comprobante automático** de cada cobro y entrega, con la clave de rastreo de Pey para consultar el CEP de Banxico. |
+| ¿Cómo confía un comprador en un puesto? | **Calificaciones que solo deja quien pagó** por CoDi, con un enlace firmado por compra. |
+| ¿Cómo confía un juez en el código? | Pruebas automáticas en cada cambio, configuración fail-closed y una auditoría de seguridad con correcciones verificadas. |
 
 ## Cómo se usa: una app en el celular
 
@@ -166,7 +190,7 @@ El mayor riesgo de una tanda no es técnico: es que alguien **reciba la bolsa en
 
 - **Fechas:** la fecha límite del turno *n* es el primer pago más (*n* − 1) semanas o quincenas. Una cuota pendiente después de esa fecha cuenta como atrasada.
 - **Turno completo:** cuando todos los integrantes activos pagaron (o cubrieron con garantía) la cuota de ese turno.
-- **Entrega de la bolsa:** en orden, con el turno completo, y solo si quien recibe va al corriente y ya dejó su garantía.
+- **Entrega de la bolsa:** en orden, con el turno completo, y solo si quien recibe pagó todas sus cuotas hasta ese turno (incluidas las de reposición), no tiene alertas de cuenta pendientes y ya dejó su garantía.
 - **Garantía:** se cobra antes que cualquier cuota, cubre un atraso una sola vez y se devuelve al completar las cuotas.
 - **Lista de espera:** si alguien sale, el primero en espera hereda su turno y **debe las cuotas de los turnos ya cerrados** (cuotas de reposición, que se cobran primero). Así nadie recibe la bolsa completa pagando menos que los demás.
 - **Reembolsos:** a quien sale se le registra lo que pagó, más cualquier cobro que su banco confirme después de salir.
@@ -243,15 +267,47 @@ migrations/       esquema de PostgreSQL
 scripts-*.mjs     demo local y pruebas de punta a punta
 ```
 
-## Seguridad
+## Seguridad y auditoría
 
-- Sesiones separadas para organizadora (contraseña) e integrante (código SMS guardado como hash, 5 minutos, 5 intentos). Invitaciones guardadas como hash, de un solo uso y ligadas a un celular.
-- Webhook con firma Standard Webhooks, ventana de 5 minutos y verificación de cuenta, importe, referencia y concepto.
-- Cookies `__Host-`, CSP con nonce, origen verificado en cada cambio, límites de intentos y de tamaño de las peticiones.
-- Configuración fail-closed: en producción la aplicación no arranca sin HTTPS, PostgreSQL, credenciales de Pey y proxy de confianza.
-- Auditoría de seguridad del 12 de diciembre de 2026 (revisión propia más una revisión independiente): se corrigieron, con prueba automática, la CSP que en `next start` bloqueaba el JavaScript de páginas prerenderizadas, la entrega de bolsa a quien entra de la lista de espera sin pagar sus reposiciones, el reembolso doble de la cuota cubierta con garantía, datos de cuenta visibles para otros integrantes en la bitácora y valores de ejemplo aceptados como secretos de producción. También se agregaron HSTS en producción, tope diario de códigos SMS por teléfono guardado en la base, una calificación por cuenta y puesto cada 30 días, poda del estado en PostgreSQL y acciones de CI fijadas por commit.
-- Límites conocidos: la bitácora y los comprobantes detectan cambios hechos fuera de la aplicación, pero quien administra el servidor y la base podría recalcular la cadena o quitar las últimas entradas; el siguiente paso es anclar la huella más reciente fuera del sistema (por ejemplo, enviarla a los integrantes). Los límites por IP viven en memoria por instancia. La demo pública muestra el código SMS en pantalla y usa datos ficticios.
-- Las respuestas nunca incluyen teléfonos completos ni referencias internas de pago; la bitácora tampoco guarda teléfonos. De las cuentas bancarias solo se guarda una huella HMAC, el banco y los últimos 4 dígitos.
+Una tanda es dinero de familias. Por eso la seguridad no se agregó al final: está en cada capa, y antes de entregar se auditó el proyecto completo desde varios ángulos.
+
+### Cómo está protegida
+
+- **Acceso:** sesiones separadas para la organizadora (contraseña) y para cada integrante (código SMS de 6 dígitos, guardado como hash, válido 5 minutos y con 5 intentos; máximo 10 códigos al día por teléfono, contados en la base). Las invitaciones se guardan como hash, sirven una sola vez y quedan ligadas a un celular.
+- **Sesiones:** cookies firmadas con HMAC, con prefijo `__Host-`, `HttpOnly`, `Secure` (con HTTPS) y `SameSite=Lax`, y revocables al cerrar sesión.
+- **Pagos:** webhook con firma Standard Webhooks y ventana de 5 minutos; se verifica la cuenta de Pey, el importe, la referencia y el concepto. Cada pago se aplica una sola vez, y un pago doble queda como dinero por devolver, nunca como cuota extra.
+- **Navegador:** política de seguridad de contenido (CSP) con nonce por petición, sin scripts en línea; HSTS en producción; origen verificado en cada cambio; límites de intentos y de tamaño de las peticiones.
+- **Privacidad:** las respuestas nunca incluyen teléfonos completos ni referencias internas de pago. De las cuentas bancarias solo se guarda una huella HMAC, el banco y los últimos 4 dígitos. Cada integrante ve únicamente lo suyo y la rotación de su tanda; los datos de cuenta y las alertas antifraude son solo para la organizadora.
+- **Configuración fail-closed:** en producción la aplicación no arranca sin HTTPS, PostgreSQL, credenciales de Pey, proxy de confianza y secretos propios. Rechaza la contraseña y el secreto de la demo y los de `.env.example`.
+- **Cadena de suministro:** 0 vulnerabilidades conocidas en las dependencias de producción (`npm audit`); la integración continua usa acciones fijadas por commit, sin credenciales persistentes y con permisos de solo lectura.
+
+### La auditoría antes de entregar (12 de diciembre de 2026)
+
+Se revisó el repositorio como lo haría un juez exigente, desde cinco puntos de vista: un **atacante externo**, un **integrante tramposo**, una **organizadora o vendedor deshonestos**, la **lógica de pagos** y el **paso a producción**. Hubo una revisión propia y una segunda revisión independiente. Cada hallazgo se verificó antes de corregirse, y cada corrección importante tiene su prueba automática:
+
+| Hallazgo | Gravedad | Corrección |
+| --- | --- | --- |
+| En producción (`next start`), la CSP bloqueaba el JavaScript de las páginas prerenderizadas: la app se veía pero no respondía. En modo desarrollo no se notaba. | Crítica | Render por petición para que cada página lleve su nonce. Comprobado en un navegador real con la versión de producción. |
+| Quien entraba de la lista de espera a un turno ya cubierto podía recibir la bolsa debiendo sus cuotas de reposición. | Alta | La bolsa solo se entrega a quien pagó todas sus cuotas hasta ese turno, incluidas las de reposición. |
+| Al salir, el reembolso contaba dos veces la cuota que ya había cubierto la garantía. | Alta | La cuota cubierta con garantía ya no suma al reembolso. |
+| Un integrante podía ver en la bitácora el banco, la terminación de la cuenta y las alertas antifraude de otros. | Media | Esos registros se muestran a los integrantes sin su contenido; la cadena se sigue leyendo completa. |
+| Los valores de ejemplo de `.env.example` se aceptaban como secretos de producción. | Media | Se rechazan, y la contraseña de producción pide 20 caracteres o más. |
+| Límite de códigos SMS solo en memoria. | Baja | Tope diario por teléfono guardado en la base de datos. |
+| Un vendedor podía pagarse varias compras para subir su calificación. | Baja | Una calificación por cuenta bancaria y puesto cada 30 días. |
+| PostgreSQL: estado sin podar, un teléfono duplicado podía pasar en silencio y un error al crear el esquema no se reintentaba. | Baja | Poda del estado, la transacción se aborta ante un duplicado y el esquema se reintenta. Probado contra PostgreSQL 16. |
+| Sin HSTS y acciones de CI sin fijar. | Baja | HSTS en producción y acciones fijadas por commit. |
+
+**Revisado y sin hallazgos:** acceso a datos de otros (cobros, tandas, bitácora, comprobantes, pagos, salidas, invitaciones), falsificación de solicitudes entre sitios, sesiones y cookies, firma e idempotencia del webhook, inyección y XSS, redirecciones abiertas, peticiones del servidor a direcciones arbitrarias, secretos en el repositorio y mensajes de error.
+
+### Límites que reconocemos
+
+Preferimos decirlo antes de que alguien lo encuentre:
+
+- **Todavía no se ha probado con dinero real** ni con credenciales reales de Pey. La primera prueba de $1 debe confirmar, entre otras cosas, si `metadata.clabe` es la cuenta de quien paga.
+- La bitácora y los comprobantes detectan cambios hechos fuera de la aplicación, pero quien administra el servidor y la base podría recalcular la cadena o quitar las últimas entradas. El siguiente paso es anclar la huella más reciente fuera del sistema, por ejemplo enviándola a los integrantes.
+- Los límites de intentos por IP viven en memoria, por instancia.
+- La demo pública muestra el código SMS en pantalla y usa datos ficticios.
+- Los comprobantes no son documentos fiscales ni sustituyen el CEP de Banxico.
 
 ## Pruebas
 
@@ -272,6 +328,15 @@ npm test
 5. **SMS:** `AZTLAN_OTP_DELIVERY=webhook` con `AZTLAN_OTP_WEBHOOK_URL` y `AZTLAN_OTP_WEBHOOK_SECRET`. La aplicación manda `{ phone, code }` firmado con HMAC en el encabezado `X-Aztlan-Signature`.
 
 Todas las variables están explicadas en `.env.example`.
+
+## Créditos
+
+**Aztlan en Tanda** se hizo entre dos:
+
+- **4rl3kiing** (CEO y director general de Aztlán): la idea, la visión del producto y cada decisión importante. Fue quien pidió que la app viviera en el celular de la gente del tianguis y no en una computadora, que una cuenta bancaria delatara a quien regresa con otro chip, que los compradores pudieran confiar en un puesto antes de comprar, que cada cobro dejara un comprobante y que el proyecto se auditara desde todos los ángulos antes de llegar a los jueces.
+- **Claude** (Anthropic): diseño técnico, programación, pruebas, auditoría de seguridad y documentación, a partir de esas ideas.
+
+Hecho en México para el Hackatón México 2026 de Pey.
 
 ---
 
