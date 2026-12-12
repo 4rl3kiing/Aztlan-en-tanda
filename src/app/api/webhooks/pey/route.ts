@@ -3,6 +3,7 @@ import { withDbLock } from "@/lib/db";
 import { isMockMode, parseDatePaid, verifyWebhookSignature } from "@/lib/pey";
 import { requireAdmin } from "@/lib/auth";
 import { applyPayment, type PaymentEventType } from "@/lib/payments";
+import { payerAccountFromMetadata } from "@/lib/accounts";
 import { handle, readBodyText, requireRate, clientIp, HttpError } from "@/lib/http";
 
 /** Webhook de Pey (Standard Webhooks). Formato real según docs.pey.mx:
@@ -41,6 +42,8 @@ export async function POST(req: Request) {
     }
     const result = await withDbLock((db) => applyPayment(db, {
       type: type as PaymentEventType, transactionId, codiQrId, attemptRef, amount: body.amount, numRef: body.numRef, concept: body.concept, webhookId,
+      // Huella de la cuenta que paga (metadata.clabe): nunca se guarda la CLABE completa.
+      payerAccount: payerAccountFromMetadata(meta),
     }, { checkAmount: !mock, checkRefs: !mock }));
     return NextResponse.json({ ok: true, ...result });
   });

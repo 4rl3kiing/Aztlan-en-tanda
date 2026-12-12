@@ -3,7 +3,8 @@ import type { ChargeAttempt, DbShape } from "./types";
 import { HttpError } from "./http";
 import { uid, updateTandaStatus } from "./db";
 import { appendAudit } from "./audit";
-import type { Participant, Tanda } from "./types";
+import type { Participant, PayerAccount, Tanda } from "./types";
+import { demoClabe, payerAccountFromClabe, recordPayerAccount } from "./accounts";
 
 export type PaymentEventType = "codi.qr.payment_received" | "codi.pn.payment_received";
 export interface PaymentEvent {
@@ -16,6 +17,8 @@ export interface PaymentEvent {
   attemptRef?: string;
   amount?: unknown; numRef?: unknown; concept?: unknown;
   webhookId?: string;
+  /** Cuenta desde la que se pagó (huella), si el aviso la trae. */
+  payerAccount?: PayerAccount | null;
 }
 export interface ApplyOptions {
   /** Validar importe contra la operación (webhook real o consulta a la API). */
@@ -103,6 +106,7 @@ export function applyPayment(db: DbShape, ev: PaymentEvent, opts: ApplyOptions):
       appendAudit(db, payment.tandaId, "pago_tras_baja", `Pago de ${participant.name} (${label}) confirmado después de su baja: se suma a su reembolso`, { integrante: participant.name, monto: payment.amount, transaccion: ev.transactionId.slice(-8) });
     } else if (participant && tanda) {
       appendAudit(db, payment.tandaId, payment.installmentNumber === 0 ? "garantia_depositada" : "pago", `${participant.name} pagó su ${label} de $${payment.amount} por CoDi`, { integrante: participant.name, cuota: payment.installmentNumber, monto: payment.amount, metodo: attempt?.method ?? null, transaccion: ev.transactionId.slice(-8) });
+      if (ev.payerAccount) recordPayerAccount(db, tanda, participant, payment, ev.payerAccount);
       completeIfDone(db, tanda, participant);
     }
     if (tanda) updateTandaStatus(db, tanda);
@@ -111,9 +115,13 @@ export function applyPayment(db: DbShape, ev: PaymentEvent, opts: ApplyOptions):
 }
 
 /** Evento de pago simulado para el modo mock (demo sin dinero real). */
-export function mockPaymentEvent(attempt: ChargeAttempt): PaymentEvent {
+/** En la demo cada integrante paga desde "su" cuenta (CLABE ficticia derivada
+ * de su celular); otherAccount simula que paga desde la cuenta de un familiar. */
+export function mockPaymentEvent(db: DbShape, attempt: ChargeAttempt, otherAccount = false): PaymentEvent {
   const transactionId = attempt.method === "push" && attempt.transactionId ? attempt.transactionId : `mock-pay-${crypto.randomUUID()}`;
-  return { type: attempt.method === "qr" ? "codi.qr.payment_received" : "codi.pn.payment_received", transactionId, codiQrId: attempt.qrId ?? undefined, attemptRef: attempt.id };
+  const phone = attempt.participantId ? db.participants.find((p) => p.id === attempt.participantId)?.phone : undefined;
+  const payerAccount = phone ? payerAccountFromClabe(demoClabe(otherAccount ? `familiar:${phone}` : phone)) : null;
+  return { type: attempt.method === "qr" ? "codi.qr.payment_received" : "codi.pn.payment_received", transactionId, codiQrId: attempt.qrId ?? undefined, attemptRef: attempt.id, payerAccount };
 }
 
 /** Al completar todas sus cuotas (1..n), el integrante termina y, si dejó una

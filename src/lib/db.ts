@@ -8,16 +8,17 @@ import { mxDate, todayMx } from "./types";
 import { assertAppConfiguration, seedDemoEnabled } from "./config";
 import { readPostgresState, withPostgresState } from "./postgres";
 import { appendAudit } from "./audit";
+import { demoClabe, payerAccountFromClabe, recordPayerAccount } from "./accounts";
 
 const DB_PATH = process.env.AZTLAN_DB_PATH ?? path.join(process.cwd(), "data", "db.json");
 export const uid = (prefix: string) => `${prefix}_${crypto.randomUUID()}`;
 export const randomNumRef = (): string => String(crypto.randomInt(1_000_000, 10_000_000));
 export function emptyDb(): DbShape {
-  return { vendors: [], sales: [], tandas: [], participants: [], payments: [], waitlist: [], processedWebhooks: [], chargeAttempts: [], participantAccounts: [], otpChallenges: [], invitations: [], revokedSessions: [], loginAttempts: [], duplicatePayments: [], payouts: [], auditLog: [], seeded: false };
+  return { vendors: [], sales: [], tandas: [], participants: [], payments: [], waitlist: [], processedWebhooks: [], chargeAttempts: [], participantAccounts: [], otpChallenges: [], invitations: [], revokedSessions: [], loginAttempts: [], duplicatePayments: [], payouts: [], auditLog: [], accountAlerts: [], seeded: false };
 }
 export function normalizeDb(raw: Partial<DbShape>): DbShape {
   const db = { ...emptyDb(), ...raw } as DbShape;
-  const collections = ["vendors","sales","tandas","participants","payments","waitlist","processedWebhooks","chargeAttempts","participantAccounts","otpChallenges","invitations","revokedSessions","loginAttempts","duplicatePayments","payouts","auditLog"] as const;
+  const collections = ["vendors","sales","tandas","participants","payments","waitlist","processedWebhooks","chargeAttempts","participantAccounts","otpChallenges","invitations","revokedSessions","loginAttempts","duplicatePayments","payouts","auditLog","accountAlerts"] as const;
   for (const k of collections) if (!Array.isArray(db[k])) throw new Error("La base local no cumple el esquema esperado. Recuperación manual desde respaldo requerida.");
   const now = Date.now();
   db.revokedSessions = db.revokedSessions.filter((s) => s.expiresAt > Math.floor(now/1000));
@@ -100,14 +101,15 @@ function seed(db: DbShape): DbShape {
     return { tanda: t, ids };
   }
 
-  // Tanda anterior, ya terminada: da historial de puntualidad (Beto se atrasó).
-  const past = makeTanda({ groupName: "Tanda Navidad 2025", organizer: "Rosa Hernández", vendor: organizerId, amount: 300, n: 4, cadence: "semanal", startShift: -120, guarantee: false, payouts: 4, members: [
+  // Tanda anterior, sin garantía: Beto recibió el turno 2 y dejó de pagar
+  // (el caso clásico de estafa). Su historial queda ligado a su cuenta.
+  const past = makeTanda({ groupName: "Tanda Navidad 2025", organizer: "Rosa Hernández", vendor: organizerId, amount: 300, n: 4, cadence: "semanal", startShift: -120, guarantee: false, payouts: 2, members: [
     { name: "Rosa Hernández", phone: "5512345678", paid: [1, 2, 3, 4] },
+    { name: "Beto Ramírez", phone: "5544445566", paid: [1, 2], late: { 2: 3 } },
     { name: "Luis Hernández", phone: "5522223344", paid: [1, 2, 3, 4] },
     { name: "Ana Torres", phone: "5533334455", paid: [1, 2, 3, 4] },
-    { name: "Beto Ramírez", phone: "5544445566", paid: [1, 2, 3, 4], late: { 2: 4, 3: 6 } },
   ] });
-  past.tanda.status = "cerrada";
+  past.tanda.status = "llena";
 
   // Tanda Familia Hernández: 8 personas, $500 semanales, empezó hace 3 semanas.
   const fam = makeTanda({ groupName: "Tanda Familia Hernández", organizer: "Rosa Hernández", vendor: organizerId, amount: 500, n: 8, cadence: "semanal", startShift: -21, guarantee: true, payouts: 2, members: [
@@ -124,12 +126,36 @@ function seed(db: DbShape): DbShape {
   db.waitlist.push({ id: uid("wai"), tandaId: fam.tanda.id, name: "Carmen Ruiz", phone: "5599990011", position: 1, createdAt: iso(5) });
 
   // Segunda tanda, recién creada y abierta (para mostrar invitaciones).
-  makeTanda({ groupName: "Tanda Abarrotes La Esquina", organizer: "Don Chema", vendor: officeId, amount: 1000, n: 6, cadence: "quincenal", startShift: 7, guarantee: true, payouts: 0, members: [
+  const abarrotes = makeTanda({ groupName: "Tanda Abarrotes La Esquina", organizer: "Don Chema", vendor: officeId, amount: 1000, n: 6, cadence: "quincenal", startShift: 7, guarantee: true, payouts: 0, members: [
     { name: "José María López", phone: "5510101010", paid: [], guaranteePaid: false },
     { name: "Claudia Pérez", phone: "5520202020", paid: [], guaranteePaid: false },
+    { name: "Roberto Ramírez", phone: "5546464646", paid: [], guaranteePaid: false },
   ] });
 
+  // Cada pago de la demo llega desde la cuenta (ficticia) de quien paga.
+  for (const pay of db.payments) {
+    if (pay.status !== "pagado") continue;
+    const part = db.participants.find((x) => x.id === pay.participantId);
+    if (!part) continue;
+    pay.payerAccount = payerAccountFromClabe(demoClabe(part.phone));
+    if (pay.payerAccount && !part.account) part.account = pay.payerAccount;
+  }
   events.sort((a, b) => a.at.localeCompare(b.at)).forEach((e) => appendAudit(db, e.tandaId, e.type, e.summary, e.data, e.at));
+
+  // Alertas de la demo (los eventos más recientes):
+  // 1) Paco pagó su cuota 4 desde la cuenta de un familiar.
+  const paco = db.participants.find((x) => x.tandaId === fam.tanda.id && x.name === "Paco Hernández")!;
+  const paco4 = db.payments.find((x) => x.participantId === paco.id && x.installmentNumber === 4)!;
+  Object.assign(paco4, { status: "pagado", paidAt: iso(0.6, 10), transactionId: "mock-pay-seed-paco-4", chargeMethod: "push" });
+  appendAudit(db, fam.tanda.id, "pago", "Paco Hernández pagó su cuota 4 de $500 por CoDi", { integrante: "Paco Hernández", cuota: 4, monto: 500, metodo: "push" }, iso(0.6, 10));
+  recordPayerAccount(db, fam.tanda, paco, paco4, payerAccountFromClabe(demoClabe("familiar:5588889900"))!, iso(0.6, 10));
+  // 2) "Roberto Ramírez" (otro chip) deja su garantía desde la cuenta de Beto,
+  //    que recibió la bolsa en la Tanda Navidad 2025 y dejó de pagar.
+  const roberto = db.participants.find((x) => x.tandaId === abarrotes.tanda.id && x.name === "Roberto Ramírez")!;
+  const robertoG = db.payments.find((x) => x.participantId === roberto.id && x.installmentNumber === 0)!;
+  Object.assign(robertoG, { status: "pagado", paidAt: iso(0.3, 11), transactionId: "mock-pay-seed-roberto-g", chargeMethod: "qr" });
+  appendAudit(db, abarrotes.tanda.id, "garantia_depositada", "Roberto Ramírez pagó su garantía de $1000 por CoDi", { integrante: "Roberto Ramírez", cuota: 0, monto: 1000, metodo: "qr" }, iso(0.3, 11));
+  recordPayerAccount(db, abarrotes.tanda, roberto, robertoG, payerAccountFromClabe(demoClabe("5544445566"))!, iso(0.3, 11));
   db.seeded = true;
   return db;
 }
@@ -342,8 +368,32 @@ export function termsHashFor(tanda: Tanda, turnOrder: number): string {
 
 /** Puntualidad de un celular en todas las tandas: cuotas pagadas a tiempo,
  * tarde, atrasadas hoy y garantías usadas. Solo la ve la organizadora. */
-export function reliability(db: DbShape, phone: string, today = todayMx()) {
-  const mine = db.participants.filter((p) => p.phone === phone);
+/** Celulares ligados a uno por compartir una cuenta bancaria (huella), incluido él mismo. */
+export function linkedPhones(db: DbShape, phone: string): Set<string> {
+  const fpsOf = (ph: string) => {
+    const fps = new Set<string>();
+    for (const p of db.participants.filter((x) => x.phone === ph)) {
+      if (p.account) fps.add(p.account.fp);
+      for (const pay of db.payments) if (pay.participantId === p.id && pay.payerAccount) fps.add(pay.payerAccount.fp);
+    }
+    return fps;
+  };
+  const mineFps = fpsOf(phone);
+  const phones = new Set([phone]);
+  if (mineFps.size === 0) return phones;
+  for (const p of db.participants) {
+    if (phones.has(p.phone)) continue;
+    const theirs = fpsOf(p.phone);
+    for (const fp of theirs) if (mineFps.has(fp)) { phones.add(p.phone); break; }
+  }
+  return phones;
+}
+
+export function reliability(db: DbShape, phone: string, today = todayMx(), merge = true) {
+  // Con merge, el historial incluye a los celulares que comparten cuenta: cambiar
+  // de chip no borra un mal historial.
+  const phones = merge ? linkedPhones(db, phone) : new Set([phone]);
+  const mine = db.participants.filter((p) => phones.has(p.phone));
   let onTime = 0, late = 0, overdueNow = 0, guaranteesUsed = 0, completed = 0;
   for (const p of mine) {
     const tanda = db.tandas.find((t) => t.id === p.tandaId);
@@ -359,7 +409,7 @@ export function reliability(db: DbShape, phone: string, today = todayMx()) {
   const total = onTime + late + overdueNow;
   const pct = total ? Math.round((onTime / total) * 100) : null;
   const level = total === 0 ? "nuevo" : pct! >= 90 && overdueNow === 0 ? "puntual" : pct! >= 70 ? "regular" : "riesgo";
-  return { tandas: mine.length, completed, onTime, late, overdueNow, guaranteesUsed, pct, level };
+  return { tandas: mine.length, completed, onTime, late, overdueNow, guaranteesUsed, pct, level, linkedPhones: phones.size - 1 };
 }
 
 /** Estado de cada turno: quién recibe, cuántos pagaron, si está completo. */

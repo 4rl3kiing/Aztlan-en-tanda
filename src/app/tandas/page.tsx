@@ -6,7 +6,7 @@ import { api, cadenceLabel, fmtDate, money, todayIso } from "@/lib/ui";
 
 interface TandaRow {
   id: string; groupName: string; organizerName: string; installmentAmount: number; installments: number; cadence: string; startDate: string; stock: number; status: string;
-  activeCount: number; overdueMembers: number; toDeliver: number; deliveredTurns: number;
+  activeCount: number; overdueMembers: number; pendingAlerts: number; toDeliver: number; deliveredTurns: number;
   currentTurn: { turn: number; recipientName: string | null; dueDate: string; paidCount: number; memberCount: number } | null;
 }
 
@@ -80,6 +80,7 @@ export default function TandasPage() {
               </div>
               <div className="flex flex-wrap gap-1">
                 {t.status === "cerrada" ? <span className="badge badge-muted">Terminada</span> : t.status === "llena" ? <span className="badge badge-warn">Cupo lleno</span> : <span className="badge badge-ok">Abierta</span>}
+                {t.pendingAlerts > 0 && <span className="badge badge-bad">⚠️ {t.pendingAlerts} alerta(s) de cuenta</span>}
                 {t.overdueMembers > 0 && <span className="badge badge-bad">{t.overdueMembers} atrasado(s)</span>}
                 {t.toDeliver > 0 && <span className="badge badge-warn">{t.toDeliver} por entregar</span>}
               </div>

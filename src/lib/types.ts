@@ -95,6 +95,9 @@ export interface Participant {
   termsAcceptedAt?: string | null;
   /** SHA-256 del texto exacto del acuerdo que aceptó. */
   termsHash?: string | null;
+  /** Cuenta bancaria registrada: la del primer pago. Solo huella, banco y
+   * últimos 4 dígitos; nunca la CLABE completa. */
+  account?: PayerAccount | null;
 }
 
 /** Un pago = un turno de un integrante. installmentNumber es el número de turno. */
@@ -120,6 +123,29 @@ export interface Payment {
   coveredByGuarantee?: boolean;
   /** Solo la garantía (installmentNumber 0): cuándo se usó para cubrir un atraso. */
   guaranteeUsedAt?: string | null;
+  /** Cuenta desde la que llegó el pago (según el aviso de Pey). */
+  payerAccount?: PayerAccount | null;
+}
+
+/** Huella de una cuenta bancaria: HMAC-SHA256 de la CLABE con el secreto del
+ * servidor (no se puede revertir), banco y últimos 4 dígitos para mostrar. */
+export interface PayerAccount { fp: string; last4: string; bank: string }
+
+/** Alerta antifraude para la organizadora. */
+export interface AccountAlert {
+  id: string;
+  tandaId: string;
+  participantId: string;
+  /** cuenta_distinta: pagó desde otra cuenta que no es la suya registrada.
+   * cuenta_compartida: la cuenta ya se usó con otro celular. */
+  kind: "cuenta_distinta" | "cuenta_compartida";
+  account: PayerAccount;
+  /** Para cuenta_compartida: nombres y puntualidad de los otros celulares (sin teléfonos). */
+  linked: { name: string; tandas: number; pct: number | null; level: string; leftWithPot: boolean }[];
+  createdAt: string;
+  status: "pendiente" | "autorizada" | "rechazada";
+  resolvedAt: string | null;
+  note: string | null;
 }
 
 export type ChargeAttemptStatus = "reservado" | "pendiente" | "pagado" | "expirado" | "fallido" | "cancelado" | "duplicado";
@@ -227,6 +253,7 @@ export interface DbShape {
   duplicatePayments: DuplicatePayment[];
   payouts: Payout[];
   auditLog: AuditEntry[];
+  accountAlerts: AccountAlert[];
   seeded: boolean;
 }
 

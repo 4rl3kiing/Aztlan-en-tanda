@@ -11,7 +11,14 @@ interface ParticipantRow {
   nextPayment: { installmentNumber: number; amount: number; dueDate: string; catchUp: boolean } | null;
   refundOwed?: number; refundPaidAt?: string | null;
   guarantee: "pendiente" | "depositada" | "usada" | null; termsAccepted: boolean; termsAcceptedAt?: string | null;
-  reliability?: { tandas: number; onTime: number; late: number; overdueNow: number; guaranteesUsed: number; pct: number | null; level: string };
+  reliability?: { tandas: number; onTime: number; late: number; overdueNow: number; guaranteesUsed: number; pct: number | null; level: string; linkedPhones?: number };
+  account?: { bank: string; last4: string } | null;
+}
+interface AlertRow {
+  id: string; kind: "cuenta_distinta" | "cuenta_compartida"; participantId: string; participantName: string;
+  account: { bank: string; last4: string }; registered: { bank: string; last4: string } | null;
+  linked: { name: string; tandas: number; pct: number | null; level: string; leftWithPot: boolean }[];
+  createdAt: string; status: "pendiente" | "autorizada" | "rechazada"; note: string | null;
 }
 interface TurnRow {
   turn: number; recipientName: string | null; recipientId: string | null; paidCount: number; memberCount: number;
@@ -27,6 +34,7 @@ interface Detail {
   waitlist: { id: string; position: number; name?: string }[];
   turns: TurnRow[];
   duplicateRefunds?: { id: string; amount: number; receivedAt: string; refundedAt: string | null }[];
+  accountAlerts?: AlertRow[];
 }
 type ActiveCharge = { charge: ChargeView; amount: number; concept: string };
 
@@ -115,7 +123,9 @@ export default function TandaPage({ params }: { params: Promise<{ id: string }> 
       </section>
 
       {msg && <p role="status" className={`mt-5 ${msg.ok ? "alert-ok" : "alert-err"}`}>{msg.text}</p>}
-      {active && <div ref={chargeRef} className="mt-5 scroll-mt-4"><QrCharge charge={active.charge} amount={active.amount} concept={active.concept} onPaid={() => { setActive(null); say(true, "Pago confirmado. La rotación ya está actualizada."); void load(); }} onClose={() => setActive(null)} /></div>}
+      {active && <div ref={chargeRef} className="mt-5 scroll-mt-4"><QrCharge allowOtherAccount charge={active.charge} amount={active.amount} concept={active.concept} onPaid={() => { setActive(null); say(true, "Pago confirmado. La rotación ya está actualizada."); void load(); }} onClose={() => setActive(null)} /></div>}
+
+      {admin && (d.accountAlerts ?? []).some((a) => a.status === "pendiente") && <AlertsPanel tandaId={id} alerts={d.accountAlerts!.filter((a) => a.status === "pendiente")} onDone={(t) => { say(true, t); void load(); }} onError={(t) => say(false, t)} />}
 
       {me && !active && <MyPlace d={d} me={me} pot={pot} busy={busy} onPay={(m) => void charge(me, m)} onAbandon={() => void abandon(me)} onAccepted={() => { say(true, "Acuerdo aceptado. Ya puedes pagar tus cuotas."); void load(); }} onError={(t) => say(false, t)} />}
 
@@ -130,7 +140,7 @@ export default function TandaPage({ params }: { params: Promise<{ id: string }> 
       <section className="mt-8">
         <h2 className="text-xl font-bold">Integrantes</h2>
         <ul className="mt-3 space-y-2">
-          {d.participants.map((p) => <MemberItem key={p.id} p={p} admin={admin} isMe={p.id === d.myParticipantId} busy={busy} onCharge={(m) => void charge(p, m)} onAbandon={() => void abandon(p)} onRefund={() => void refund({ participantId: p.id })} onGuarantee={() => void coverWithGuarantee(p)} />)}
+          {d.participants.map((p) => <MemberItem key={p.id} p={p} alert={(d.accountAlerts ?? []).some((a) => a.participantId === p.id && a.status === "pendiente")} admin={admin} isMe={p.id === d.myParticipantId} busy={busy} onCharge={(m) => void charge(p, m)} onAbandon={() => void abandon(p)} onRefund={() => void refund({ participantId: p.id })} onGuarantee={() => void coverWithGuarantee(p)} />)}
           {d.participants.length === 0 && <li className="card text-stone-500">Aún no hay integrantes. {admin ? "Invita a la primera persona abajo." : ""}</li>}
         </ul>
         {d.waitlist.length > 0 && (
@@ -273,7 +283,7 @@ function TurnItem({ t, admin, tandaId, onDone, onError }: { t: TurnRow; admin: b
 }
 
 const LEVEL: Record<string, [string, string]> = { puntual: ["Puntual", "badge-ok"], regular: ["Regular", "badge-warn"], riesgo: ["Riesgo", "badge-bad"], nuevo: ["Sin historial", "badge-muted"] };
-function MemberItem({ p, admin, isMe, busy, onCharge, onAbandon, onRefund, onGuarantee }: { p: ParticipantRow; admin: boolean; isMe: boolean; busy: boolean; onCharge: (m: "qr" | "push") => void; onAbandon: () => void; onRefund: () => void; onGuarantee: () => void }) {
+function MemberItem({ p, alert, admin, isMe, busy, onCharge, onAbandon, onRefund, onGuarantee }: { p: ParticipantRow; alert: boolean; admin: boolean; isMe: boolean; busy: boolean; onCharge: (m: "qr" | "push") => void; onAbandon: () => void; onRefund: () => void; onGuarantee: () => void }) {
   const [confirm, setConfirm] = useState(false);
   const pct = Math.round((p.paidInstallments / p.totalInstallments) * 100);
   const gone = p.status === "abandonado";
@@ -297,6 +307,9 @@ function MemberItem({ p, admin, isMe, busy, onCharge, onAbandon, onRefund, onGua
           {p.guarantee === "pendiente" && <span className="badge badge-warn">Garantía pendiente</span>}
           {p.guarantee === "usada" && <span className="badge badge-bad">Garantía usada</span>}
           {p.termsAccepted ? <span className="badge badge-ok">🤝 Acuerdo aceptado</span> : <span className="badge badge-warn">Acuerdo pendiente</span>}
+          {p.account && <span className="badge badge-muted">💳 {p.account.bank} ••{p.account.last4}</span>}
+          {alert && <span className="badge badge-bad">⚠️ Alerta de cuenta</span>}
+          {(p.reliability?.linkedPhones ?? 0) > 0 && <span className="badge badge-warn">Comparte cuenta con otro celular</span>}
         </div>
       )}
       {admin && p.refundOwed ? (
@@ -358,6 +371,7 @@ function AdminInvite({ tandaId, onAdded }: { tandaId: string; onAdded: (m: strin
           {rep && rep.phone === phone && (
             <p className={`rounded-xl px-3 py-2 text-xs ${rep.r.level === "riesgo" ? "bg-red-50 text-red-800" : rep.r.level === "nuevo" ? "bg-stone-100 text-stone-600" : "bg-jade-50 text-jade-900"}`}>
               {rep.r.level === "nuevo" ? "Sin historial en tandas anteriores." : `Historial: ${rep.r.pct}% de cuotas a tiempo (${rep.r.onTime} de ${rep.r.onTime + rep.r.late + rep.r.overdueNow}) en ${rep.r.tandas} tanda(s)${rep.r.overdueNow ? `, ${rep.r.overdueNow} atrasada(s) hoy` : ""}${rep.r.guaranteesUsed ? `, ${rep.r.guaranteesUsed} garantía(s) usada(s)` : ""}.`}
+              {(rep.r.linkedPhones ?? 0) > 0 && " Incluye otro celular que pagó desde la misma cuenta bancaria."}
               {rep.r.level === "riesgo" && " Considera darle uno de los últimos turnos."}
             </p>
           )}
@@ -419,6 +433,55 @@ function AuditLog({ tandaId, summary }: { tandaId: string; summary: Detail["audi
           {rows.length === 0 && <li className="text-stone-500">Sin registros todavía.</li>}
         </ol>
       )}
+    </section>
+  );
+}
+
+function AlertsPanel({ tandaId, alerts, onDone, onError }: { tandaId: string; alerts: AlertRow[]; onDone: (t: string) => void; onError: (t: string) => void }) {
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  async function decide(a: AlertRow, decision: "autorizar" | "rechazar") {
+    const r = await api(`/api/tandas/${tandaId}/alerts`, { method: "POST", body: { alertId: a.id, decision, note: notes[a.id] ?? "" } });
+    if (r.ok) onDone(decision === "autorizar" ? `Cuenta de ${a.participantName} autorizada.` : `Cuenta de ${a.participantName} rechazada; no se le entregará la bolsa con esa cuenta.`);
+    else onError(r.data.error ?? "No se pudo registrar.");
+  }
+  return (
+    <section className="mt-6 rounded-2xl border-2 border-red-300 bg-red-50 p-5">
+      <p className="text-xs font-bold uppercase tracking-wider text-red-700">Antifraude · revisa antes de entregar</p>
+      <h2 className="mt-1 text-xl font-bold text-red-900">{alerts.length === 1 ? "1 alerta de cuenta" : `${alerts.length} alertas de cuenta`}</h2>
+      <ul className="mt-3 space-y-3">
+        {alerts.map((a) => (
+          <li key={a.id} className="rounded-xl bg-white p-4 text-sm shadow-sm">
+            {a.kind === "cuenta_compartida" ? (
+              <>
+                <p className="font-semibold text-stone-900">La cuenta de {a.participantName} ya se usó con otro celular</p>
+                <p className="mt-1 text-stone-700">Pagó desde <strong>{a.account.bank} ••{a.account.last4}</strong>, la misma cuenta que antes usó:</p>
+                <ul className="mt-2 space-y-1">
+                  {a.linked.map((l, i) => (
+                    <li key={i} className="rounded-lg bg-stone-50 px-3 py-2">
+                      <strong>{l.name}</strong> · {l.tandas} tanda(s) · {l.pct === null ? "sin pagos" : `${l.pct}% de cuotas a tiempo`}
+                      {l.leftWithPot && <span className="badge badge-bad ml-2">Recibió la bolsa y dejó de pagar</span>}
+                      {!l.leftWithPot && l.level === "riesgo" && <span className="badge badge-bad ml-2">Riesgo</span>}
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-xs text-stone-500">Cambiar de chip o de correo no cambia la cuenta del banco. Si es la misma persona con otro número, su historial la acompaña.</p>
+              </>
+            ) : (
+              <>
+                <p className="font-semibold text-stone-900">{a.participantName} pagó desde una cuenta que no es la suya</p>
+                <p className="mt-1 text-stone-700">Pagó desde <strong>{a.account.bank} ••{a.account.last4}</strong>{a.registered ? <>; su cuenta registrada es <strong>{a.registered.bank} ••{a.registered.last4}</strong></> : null}.</p>
+                <p className="mt-1 text-xs text-stone-500">Puede ser la cuenta de un familiar. Autorízala solo si sabes de quién es.</p>
+              </>
+            )}
+            <input className="input mt-3 text-sm" placeholder="Nota (opcional): p. ej. es la cuenta de su mamá" maxLength={140} value={notes[a.id] ?? ""} onChange={(e) => setNotes({ ...notes, [a.id]: e.target.value })} />
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button onClick={() => void decide(a, "autorizar")} className="btn btn-sm">Autorizar</button>
+              <button onClick={() => void decide(a, "rechazar")} className="btn-danger">Rechazar</button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-3 text-xs text-red-800">Mientras una alerta esté pendiente, a esa persona no se le puede entregar la bolsa.</p>
     </section>
   );
 }

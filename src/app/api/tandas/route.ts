@@ -15,7 +15,8 @@ export async function GET(req: Request) {
       const members = db.participants.filter((p) => p.tandaId === t.id && p.status !== "abandonado");
       const overdueMembers = members.filter((m) => m.status === "activo" && db.payments.some((p) => p.participantId === m.id && isOverdue(t, p, today))).length;
       const toDeliver = turns.filter((x) => x.complete && !x.payout && x.recipientId).length;
-      return { ...tandaDto(t, db.vendors.find((v) => v.id === t.vendorId) ?? null), activeCount: members.length, currentTurn: current ? { turn: current.turn, recipientName: current.recipientName, dueDate: current.dueDate, paidCount: current.paidCount, memberCount: current.memberCount } : null, overdueMembers, toDeliver, deliveredTurns: turns.filter((x) => x.payout).length };
+      const pendingAlerts = db.accountAlerts.filter((a) => a.tandaId === t.id && a.status === "pendiente").length;
+      return { ...tandaDto(t, db.vendors.find((v) => v.id === t.vendorId) ?? null), pendingAlerts, activeCount: members.length, currentTurn: current ? { turn: current.turn, recipientName: current.recipientName, dueDate: current.dueDate, paidCount: current.paidCount, memberCount: current.memberCount } : null, overdueMembers, toDeliver, deliveredTurns: turns.filter((x) => x.payout).length };
     }) });
   });
 }

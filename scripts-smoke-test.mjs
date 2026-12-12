@@ -229,8 +229,22 @@ try {
   check("Turno 1 completo con cuota cubierta por garantía", gDetail.data.turns?.[0]?.complete === true && gDetail.data.payments.some((p) => p.coveredByGuarantee));
   const payoutLate = await request("POST", `/api/tandas/${tg.data.tanda.id}/payouts`, { turn: 1, method: "transferencia", reference: "" }, cookie);
   check("No se entrega la bolsa a quien tiene cuotas atrasadas", payoutLate.status === 409 && /atrasadas/.test(payoutLate.data.error ?? ""));
+  // Antifraude: pagar desde otra cuenta (p. ej. de un familiar) genera alerta y bloquea la entrega hasta revisarla.
+  const pyOther = await request("POST", `/api/tandas/${tg.data.tanda.id}/pay`, { participantId: gy.data.participant.id, method: "qr" }, cookie);
+  await request("POST", `/api/attempts/${pyOther.data.charge.attemptId}/simulate`, { cuenta: "otra" }, cookie);
+  const gAlerts = (await request("GET", `/api/tandas/${tg.data.tanda.id}`, undefined, cookie)).data;
+  const yAlert = gAlerts.accountAlerts?.find((a) => a.participantName === "Yolanda" && a.kind === "cuenta_distinta" && a.status === "pendiente");
+  check("Pago desde otra cuenta genera alerta para la organizadora", !!yAlert && !!gAlerts.participants.find((p) => p.name === "Yolanda")?.account?.last4);
+  check("La cuenta nunca se expone completa", !/\d{18}/.test(JSON.stringify(gAlerts)));
+  const yNoteBad = await request("POST", `/api/tandas/${tg.data.tanda.id}/alerts`, { alertId: yAlert?.id, decision: "quizá" }, cookie);
+  check("Decisión inválida se rechaza", yNoteBad.status === 400);
+  const yAuth = await request("POST", `/api/tandas/${tg.data.tanda.id}/alerts`, { alertId: yAlert?.id, decision: "autorizar", note: "Es la cuenta de su mamá" }, cookie);
+  const yAgain = await request("POST", `/api/tandas/${tg.data.tanda.id}/alerts`, { alertId: yAlert?.id, decision: "rechazar" }, cookie);
+  check("La organizadora autoriza la cuenta una sola vez", yAuth.status === 200 && yAuth.data.status === "autorizada" && yAgain.status === 409);
+  const pAlerts = await request("POST", `/api/tandas/${tg.data.tanda.id}/alerts`, { alertId: yAlert?.id, decision: "autorizar" }, pCookie);
+  check("Un integrante no puede autorizar alertas", pAlerts.status === 401);
   const gAudit = await request("GET", `/api/tandas/${tg.data.tanda.id}/audit`, undefined, cookie);
-  check("Bitácora registra garantía depositada y usada", ["garantia_depositada", "garantia_usada", "alta", "tanda_creada"].every((t) => gAudit.data.entries?.some((e) => e.type === t)));
+  check("Bitácora registra garantía, cuenta y alerta", ["garantia_depositada", "garantia_usada", "alta", "tanda_creada", "cuenta_registrada", "alerta_cuenta", "alerta_revisada"].every((t) => gAudit.data.entries?.some((e) => e.type === t)));
   // N2: x-forwarded-for no confiable no evade el límite de login
   let lastLoginStatus = 0;
   for (let i = 0; i < 6; i++) {

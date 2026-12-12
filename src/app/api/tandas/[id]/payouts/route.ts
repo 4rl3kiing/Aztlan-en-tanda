@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getTandaDetail, isOverdue, turnStatuses, uid, updateTandaStatus, withDbLock } from "@/lib/db";
 import { appendAudit } from "@/lib/audit";
+import { pendingAlerts } from "@/lib/accounts";
 import { requireAdmin } from "@/lib/auth";
 import { handle, readJson, requireRate, clientIp, strictInt, HttpError } from "@/lib/http";
 const METHODS = ["transferencia", "efectivo", "codi"] as const;
@@ -30,6 +31,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       const recipient = db.participants.find((p) => p.id === status.recipientId)!;
       const theirs = db.payments.filter((p) => p.participantId === recipient.id);
       if (theirs.some((p) => isOverdue(detail.tanda, p))) throw new HttpError(409, `${recipient.name} tiene cuotas atrasadas: la bolsa se entrega cuando se ponga al corriente.`);
+      if (pendingAlerts(db, recipient.id).length) throw new HttpError(409, `Hay una alerta de cuenta sin revisar para ${recipient.name}: autorízala o recházala antes de entregar la bolsa.`);
       if (detail.tanda.guaranteeEnabled && theirs.find((p) => p.installmentNumber === 0)?.status !== "pagado") throw new HttpError(409, `${recipient.name} todavía no deja su garantía: es requisito para recibir la bolsa.`);
       const entry = { id: uid("out"), tandaId: id, turn, participantId: status.recipientId, amount: status.collected, method: method as typeof METHODS[number], reference, deliveredAt: new Date().toISOString() };
       db.payouts.push(entry);

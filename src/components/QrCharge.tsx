@@ -8,7 +8,7 @@ type Status = { status: string; operationPaid: boolean };
 /** Muestra el cobro CoDi (QR o push), consulta su estado cada 3 s y cambia
  * solo a "¡Pagado!" cuando llega el webhook. En modo demo ofrece simular el
  * pago; en modo real, verificar directamente con Pey. */
-export function QrCharge({ charge, amount, concept, onPaid, onClose }: { charge: ChargeView; amount: number; concept: string; onPaid: () => void; onClose?: () => void }) {
+export function QrCharge({ charge, amount, concept, onPaid, onClose, allowOtherAccount = false }: { charge: ChargeView; amount: number; concept: string; onPaid: () => void; onClose?: () => void; allowOtherAccount?: boolean }) {
   const [status, setStatus] = useState<Status>({ status: "pendiente", operationPaid: false });
   const [left, setLeft] = useState(() => Math.max(0, Math.round((new Date(charge.expiresAt).getTime() - Date.now()) / 1000)));
   const [busy, setBusy] = useState(false);
@@ -25,9 +25,9 @@ export function QrCharge({ charge, amount, concept, onPaid, onClose }: { charge:
     return () => { clearInterval(poll); clearInterval(tick); };
   }, [charge.attemptId, charge.expiresAt, onPaid]);
 
-  async function act(kind: "simulate" | "verify") {
+  async function act(kind: "simulate" | "verify", other = false) {
     setBusy(true); setNote("");
-    const r = await api<Status & { message?: string }>(`/api/attempts/${charge.attemptId}/${kind}`, { method: "POST", body: {} });
+    const r = await api<Status & { message?: string }>(`/api/attempts/${charge.attemptId}/${kind}`, { method: "POST", body: other ? { cuenta: "otra" } : {} });
     setBusy(false);
     if (!r.ok) { setNote(r.data.error ?? "No se pudo completar."); return; }
     if (r.data.operationPaid) { setStatus(r.data); if (!paidRef.current) { paidRef.current = true; setTimeout(onPaid, 1800); } }
@@ -78,6 +78,7 @@ export function QrCharge({ charge, amount, concept, onPaid, onClose }: { charge:
         {charge.mode === "real" && <button disabled={busy} onClick={() => void act("verify")} className="btn-outline btn-sm">Ya pagué: verificar con Pey</button>}
         {onClose && <button onClick={onClose} className="rounded-full px-4 py-2 text-sm text-stone-600 hover:bg-stone-100">Cerrar</button>}
       </div>
+      {allowOtherAccount && charge.mode === "mock" && !expired && <button disabled={busy} onClick={() => void act("simulate", true)} className="mt-2 text-xs text-stone-500 underline">Demo: simular que paga desde la cuenta de un familiar</button>}
       {note && <p className="mt-3 text-sm text-stone-600">{note}</p>}
     </div>
   );

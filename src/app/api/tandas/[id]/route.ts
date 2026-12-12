@@ -24,7 +24,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       return {
         ...participantDto(p), paidInstallments: paidCount(db, p.id), totalInstallments: tanda.installments,
         guarantee, termsAccepted: !!p.termsAcceptedAt,
-        ...(isAdmin ? { reliability: reliability(db, p.phone), termsAcceptedAt: p.termsAcceptedAt ?? null } : {}),
+        ...(isAdmin ? { reliability: reliability(db, p.phone), termsAcceptedAt: p.termsAcceptedAt ?? null, account: p.account ? { bank: p.account.bank, last4: p.account.last4 } : null } : {}),
         overdueCount: p.status === "activo" ? pending.filter((x) => isOverdue(tanda, x)).length : 0,
         nextPayment: next && p.status === "activo" ? { installmentNumber: next.installmentNumber, amount: next.amount, dueDate: turnDueDate(tanda, next.installmentNumber), catchUp: !!next.catchUp } : null,
         ...(isAdmin && p.refundOwed ? { refundOwed: p.refundOwed, refundPaidAt: p.refundPaidAt ?? null } : {}),
@@ -32,6 +32,11 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     });
     const waitlist = detail.waitlist.map(({ id: entryId, position, createdAt, name }) => ({ id: entryId, position, createdAt, ...(isAdmin ? { name } : {}) }));
     const duplicateRefunds = isAdmin ? db.duplicatePayments.filter((d) => d.tandaId === id).map(refundDto) : undefined;
+    const accountAlerts = isAdmin ? db.accountAlerts.filter((a) => a.tandaId === id).map((a) => ({
+      id: a.id, kind: a.kind, participantId: a.participantId, participantName: detail.participants.find((p) => p.id === a.participantId)?.name ?? "",
+      account: { bank: a.account.bank, last4: a.account.last4 }, registered: (() => { const reg = detail.participants.find((p) => p.id === a.participantId)?.account; return reg ? { bank: reg.bank, last4: reg.last4 } : null; })(),
+      linked: a.linked, createdAt: a.createdAt, status: a.status, note: a.note,
+    })).sort((x, y) => (x.status === "pendiente" ? -1 : 1) - (y.status === "pendiente" ? -1 : 1)) : undefined;
     const integrity = verifyAudit(db);
     const myTerms = mine ? { text: termsText(tanda, mine.turnOrder), hash: termsHashFor(tanda, mine.turnOrder), acceptedAt: mine.termsAcceptedAt ?? null } : null;
     return NextResponse.json({
@@ -39,6 +44,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       audit: { valid: integrity.valid, head: integrity.head.slice(0, 16), entries: db.auditLog.filter((e) => e.tandaId === id).length },
       tanda: tandaDto(tanda), vendor: vendorDto(detail.vendor), participants, payments: detail.payments.map(paymentDto), waitlist, turns: detail.turns,
       ...(duplicateRefunds ? { duplicateRefunds } : {}),
+      ...(accountAlerts ? { accountAlerts } : {}),
     });
   });
 }
