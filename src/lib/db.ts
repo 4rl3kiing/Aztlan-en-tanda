@@ -14,11 +14,11 @@ const DB_PATH = process.env.AZTLAN_DB_PATH ?? path.join(process.cwd(), "data", "
 export const uid = (prefix: string) => `${prefix}_${crypto.randomUUID()}`;
 export const randomNumRef = (): string => String(crypto.randomInt(1_000_000, 10_000_000));
 export function emptyDb(): DbShape {
-  return { vendors: [], sales: [], tandas: [], participants: [], payments: [], waitlist: [], processedWebhooks: [], chargeAttempts: [], participantAccounts: [], otpChallenges: [], invitations: [], revokedSessions: [], loginAttempts: [], duplicatePayments: [], payouts: [], auditLog: [], accountAlerts: [], seeded: false };
+  return { vendors: [], sales: [], tandas: [], participants: [], payments: [], waitlist: [], processedWebhooks: [], chargeAttempts: [], participantAccounts: [], otpChallenges: [], invitations: [], revokedSessions: [], loginAttempts: [], duplicatePayments: [], payouts: [], auditLog: [], accountAlerts: [], ratings: [], seeded: false };
 }
 export function normalizeDb(raw: Partial<DbShape>): DbShape {
   const db = { ...emptyDb(), ...raw } as DbShape;
-  const collections = ["vendors","sales","tandas","participants","payments","waitlist","processedWebhooks","chargeAttempts","participantAccounts","otpChallenges","invitations","revokedSessions","loginAttempts","duplicatePayments","payouts","auditLog","accountAlerts"] as const;
+  const collections = ["vendors","sales","tandas","participants","payments","waitlist","processedWebhooks","chargeAttempts","participantAccounts","otpChallenges","invitations","revokedSessions","loginAttempts","duplicatePayments","payouts","auditLog","accountAlerts","ratings"] as const;
   for (const k of collections) if (!Array.isArray(db[k])) throw new Error("La base local no cumple el esquema esperado. Recuperación manual desde respaldo requerida.");
   const now = Date.now();
   db.revokedSessions = db.revokedSessions.filter((s) => s.expiresAt > Math.floor(now/1000));
@@ -56,6 +56,22 @@ function seed(db: DbShape): DbShape {
   ];
   sales.forEach(([description, amount, paid, hour], i) => {
     db.sales.push({ id: uid("sal"), vendorId, description, amount, status: paid ? "pagado" : "pendiente", numRef: String(1000001 + i), transactionId: paid ? `mock-pay-seed-sale-${i}` : null, chargeMethod: paid ? "qr" : null, paidAt: paid ? iso(0, hour) : null, createdAt: iso(0, hour - 0.2) });
+  });
+
+  // Historial del puesto de Doña Mary: ventas pagadas por CoDi en las últimas
+  // semanas, cada calificación ligada a una de esas ventas.
+  const history: [number, number, number | null, string | null][] = [
+    [44, 120, 5, "Fruta fresquísima y bien despachada."], [41, 85, 5, null], [38, 230, 4, "Buen precio. Pagué con el celular en segundos."],
+    [36, 60, 5, "Siempre da el kilo completo."], [33, 140, null, null], [31, 310, 5, "Muy amable, aparta lo mejor para la semana."],
+    [29, 95, 4, null], [27, 175, 5, "Los aguacates, perfectos para el mismo día."], [24, 50, null, null], [22, 260, 5, null],
+    [20, 115, 3, "Tardó un poco porque había fila, pero todo bien."], [17, 90, 5, "Ya no traigo efectivo y aquí sí aceptan CoDi."],
+    [15, 205, 5, null], [12, 70, 4, null], [10, 145, 5, "Precios justos y la fruta dura toda la semana."], [8, 330, 5, null],
+    [6, 80, null, null], [4, 190, 5, "La mejor del tianguis de Coyoacán."], [3, 65, 4, null], [2, 240, 5, null],
+  ];
+  history.forEach(([daysAgo, amount, stars, comment], i) => {
+    const saleId = uid("sal");
+    db.sales.push({ id: saleId, vendorId, description: ["Fruta y verdura", "Frutas de temporada", "Verdura para la semana"][i % 3], amount, status: "pagado", numRef: String(1100001 + i), transactionId: `mock-pay-seed-hist-${i}`, chargeMethod: "qr", paidAt: iso(daysAgo, 10 + (i % 6)), createdAt: iso(daysAgo, 10 + (i % 6)) });
+    if (stars) db.ratings.push({ id: uid("rat"), vendorId, saleId, stars: stars as 1 | 2 | 3 | 4 | 5, comment, createdAt: iso(daysAgo, 12 + (i % 6)) });
   });
 
   // PARTE 2 — Tandas. Los eventos se anotan en orden cronológico en la bitácora.

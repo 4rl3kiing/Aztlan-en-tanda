@@ -45,10 +45,11 @@ Que una tanda se pueda organizar y pagar por completo desde el celular, con la m
 | Integrantes | Acceso con celular y código SMS, invitaciones de un solo uso, lista de espera, salida con reembolso |
 | Organizadora | Panel de tandas, cobro a cada integrante, registro de entregas de la bolsa y de reembolsos |
 | Confianza y cumplimiento | Garantía de una cuota, acuerdo digital con huella SHA-256, historial de puntualidad entre tandas, entrega en orden y solo a quien va al corriente, bitácora encadenada |
+| Calificaciones de tianguistas | Solo califica quien pagó por CoDi (enlace firmado por compra, una vez, 7 días); perfil público del puesto con estrellas, ventas cobradas y comentarios; QR del puesto para revisarlo antes de comprar |
 | Antifraude | Huella de la cuenta bancaria que paga (sin guardar la CLABE), alertas por cuenta de otra persona o cuenta ya usada con otro celular, autorización de la organizadora e historial ligado a la cuenta |
 | App instalable | Se instala desde el navegador del celular en Android y iPhone (PWA), con ícono, pantalla completa, barra inferior y accesos directos; sin tiendas de apps |
 | Cobros del tianguis | Modo tianguis con teclado grande (monto → QR en dos toques), cobro al celular, corte del día y aviso de pagos dobles |
-| Operación | PostgreSQL transaccional, configuración que no arranca si falta algo, 104 pruebas automáticas, modo demo sin dinero real (también desde el celular por un enlace HTTPS) |
+| Operación | PostgreSQL transaccional, configuración que no arranca si falta algo, 114 pruebas automáticas, modo demo sin dinero real (también desde el celular por un enlace HTTPS) |
 
 ### Fuera de alcance por ahora
 
@@ -77,6 +78,10 @@ Nadie en el tianguis ni en la tanda familiar trae una computadora. Por eso Aztla
 **Modo tianguis** (`/cobrar`): el vendedor marca el monto en un teclado grande, toca **Cobrar** y le muestra el QR al cliente. La pantalla cambia sola a "¡Pago recibido!" y queda lista para el siguiente cliente, con el total cobrado del día arriba. Si el cliente no puede escanear, se le manda la solicitud a su celular.
 
 ![Modo tianguis en el celular](docs/modo-tianguis.png)
+
+**Calificaciones verificadas.** Después de cada cobro, la pantalla del vendedor muestra un QR para que el cliente lo califique de 1 a 5 estrellas con la cámara de su celular, sin crear cuenta. Solo puede calificar quien pagó: el enlace va firmado (HMAC) para esa venta pagada, sirve una sola vez y vence en 7 días. Antes de comprar, cualquiera escanea el **QR del puesto** y ve su perfil público: promedio, número de calificaciones verificadas, ventas cobradas con CoDi, desde cuándo cobra y los comentarios recientes. Para inflar su calificación, un vendedor tendría que pagarse ventas reales a sí mismo, una por cada estrella.
+
+![Calificar una compra y perfil público del puesto](docs/calificaciones.png)
 
 ## Confianza y cumplimiento
 
@@ -139,6 +144,10 @@ El mayor riesgo de una tanda no es técnico: es que alguien **reciba la bolsa en
 | Función | Dónde | Detalle |
 | --- | --- | --- |
 | Modo tianguis | `/cobrar` | Teclado grande: monto, tipo de venta con un toque y **Cobrar**. QR en pantalla o solicitud al celular del cliente; recuerda el puesto y muestra el total del día. |
+| Pedir calificación | Después de cobrar | QR para que el cliente califique la compra; "Siguiente cliente" para seguir vendiendo. |
+| QR de mi puesto | `/cobrar` | El vendedor lo muestra para que los compradores revisen sus calificaciones antes de comprar. |
+| Calificar (comprador) | `/calificar/[venta]` | Sin cuenta: estrellas y comentario opcional; solo con el enlace de una compra pagada. |
+| Perfil público del puesto | `/puesto/[id]` | Promedio, distribución de estrellas, ventas cobradas con CoDi y comentarios verificados. |
 | Nuevo cobro detallado | `/cobros` | Qué se vendió, monto, vendedor y puesto. |
 | Cobrar | `/cobros/[id]` | QR en pantalla o solicitud CoDi al celular del cliente, con cuenta regresiva. |
 | Corte del día | `/cobros` | Lo cobrado, lo pendiente y el total, por fecha, más los pagos dobles por devolver. |
@@ -175,7 +184,7 @@ Abre http://localhost:3000. Cada arranque de `npm run demo` carga datos de ejemp
 - **Integrante:** entra en `/entrar` con el celular `5555556677` (Lupe), en otra ventana de incógnito. En modo demo el código SMS aparece en pantalla. Lupe todavía no acepta el acuerdo, así que es lo primero que verá.
 - Los pagos se confirman con **"Simular pago (demo)"**, que aplica la misma regla de conciliación que el webhook real.
 - **Antifraude:** abre *Tanda Abarrotes La Esquina*. "Roberto Ramírez" se registró con otro celular, pero pagó su garantía desde la misma cuenta que Beto, quien en la *Tanda Navidad 2025* recibió la bolsa y dejó de pagar. En la *Tanda Familia Hernández*, Paco pagó una cuota desde la cuenta de un familiar. Al pagar una cuota en la demo, el enlace "simular que paga desde la cuenta de un familiar" genera la alerta en vivo.
-- **Modo tianguis:** entra como organizadora y abre `/cobrar`.
+- **Modo tianguis:** entra como organizadora y abre `/cobrar`; elige el *Puesto Doña Mary*, que ya trae 17 calificaciones verificadas. Al cobrar, aparece el QR para que el cliente califique.
 
 ### Probarla e instalarla en tu celular
 
@@ -212,6 +221,7 @@ Cada pago se aplica una sola vez (idempotencia por `webhook-id` y `transactionId
 - **Reglas de la tanda** en `src/lib/db.ts`: fechas, atrasos, rotación, lista de espera, reembolsos, entregas, acuerdo, puntualidad y estado.
 - **Bitácora** en `src/lib/audit.ts`: cadena SHA-256 escrita en la misma transacción que cada cambio.
 - **Antifraude** en `src/lib/accounts.ts`: huella HMAC de la cuenta que paga, alertas y celulares ligados por cuenta.
+- **Calificaciones** en `src/lib/ratings.ts`: enlace firmado por venta pagada y resumen público del puesto.
 
 ```
 src/
@@ -238,7 +248,7 @@ npm run build
 npm test
 ```
 
-104 verificaciones de punta a punta: cobros, idempotencia, pagos dobles, webhook con el formato exacto de la documentación de Pey (`datePaid` en segundos, `codiQrId`, prefijo `(dev)` del sandbox), código SMS, invitaciones, acuerdo digital, garantía, reglas de entrega, bitácora (incluida una alterada a propósito, que se detecta), huella de cuenta y alertas antifraude (incluido un webhook real con la misma CLABE desde dos celulares), permisos entre integrantes, rotación, salida con reposición y reembolso, app instalable (manifest e íconos) y configuración fail-closed, incluido el modo de demo pública. Corren en GitHub Actions en cada cambio. El adaptador de PostgreSQL también se probó contra PostgreSQL 16.
+114 verificaciones de punta a punta: cobros, idempotencia, pagos dobles, webhook con el formato exacto de la documentación de Pey (`datePaid` en segundos, `codiQrId`, prefijo `(dev)` del sandbox), código SMS, invitaciones, acuerdo digital, garantía, reglas de entrega, bitácora (incluida una alterada a propósito, que se detecta), huella de cuenta y alertas antifraude (incluido un webhook real con la misma CLABE desde dos celulares), calificaciones verificadas (enlace firmado, una por compra, sin pagar no se califica), permisos entre integrantes, rotación, salida con reposición y reembolso, app instalable (manifest e íconos) y configuración fail-closed, incluido el modo de demo pública. Corren en GitHub Actions en cada cambio. El adaptador de PostgreSQL también se probó contra PostgreSQL 16.
 
 ## Pasar a producción
 

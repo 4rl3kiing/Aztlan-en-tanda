@@ -72,6 +72,31 @@ try {
   check("Estado del cobro cambia a pagado", paidStatus.data.status === "pagado" && paidStatus.data.operationPaid === true);
   const duplicate = await request("POST", "/api/webhooks/pey", { type: "codi.qr.payment_received", transactionId: txn }, cookie);
   check("Webhook repetido es idempotente", duplicate.status === 200 && duplicate.data.duplicate === true);
+  // Calificaciones verificadas: solo con el enlace firmado de una venta pagada, una vez.
+  const rlink = await request("GET", `/api/cobros/${saleId}/rating-link`, undefined, cookie);
+  check("Venta pagada genera enlace y QR para calificar", rlink.status === 200 && rlink.data.url?.includes(`/calificar/${saleId}?t=`) && rlink.data.qrImage?.startsWith("data:image/png"));
+  const rtoken = new URL(rlink.data.url).searchParams.get("t");
+  const rview = await request("GET", `/api/calificar/${saleId}?t=${rtoken}`);
+  check("El comprador abre la calificación sin cuenta", rview.status === 200 && rview.data.sale?.amount === 150);
+  const rBadTok = await request("POST", `/api/calificar/${saleId}`, { t: "inventado", stars: 5 });
+  check("Sin el enlace firmado no se califica", rBadTok.status === 404);
+  const rBadStars = await request("POST", `/api/calificar/${saleId}`, { t: rtoken, stars: 6 });
+  check("Estrellas fuera de rango se rechazan", rBadStars.status === 400);
+  const rNoOrigin = await fetch(BASE + `/api/calificar/${saleId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ t: rtoken, stars: 5 }) });
+  check("Calificar desde otro sitio se rechaza", rNoOrigin.status === 403);
+  const rOk = await request("POST", `/api/calificar/${saleId}`, { t: rtoken, stars: 4, comment: "Buena atención\u0007 y rápido" });
+  check("Comprador verificado califica", rOk.status === 201 && !!rOk.data.vendorId);
+  const rTwice = await request("POST", `/api/calificar/${saleId}`, { t: rtoken, stars: 1 });
+  check("Una sola calificación por compra", rTwice.status === 409);
+  const profile = await request("GET", `/api/puestos/${rOk.data.vendorId}`);
+  check("Perfil público del puesto con promedio verificado", profile.status === 200 && profile.data.vendor?.count === 1 && profile.data.vendor?.avg === 4 && profile.data.vendor?.recent?.[0]?.comment === "Buena atención y rápido");
+  const crypto = await import("node:crypto");
+  const unpaid = await request("POST", "/api/cobros", { vendorName: "Test", stallName: "Puesto Test", description: "Sin pagar", amount: 30 }, cookie);
+  const forged = crypto.createHmac("sha256", SECRET).update(`calificar:${unpaid.data.sale.id}`).digest("base64url").slice(0, 32);
+  const rUnpaid = await request("POST", `/api/calificar/${unpaid.data.sale.id}`, { t: forged, stars: 5 });
+  check("Una venta sin pagar no se puede calificar", rUnpaid.status === 409);
+  const unpaidLink = await request("GET", `/api/cobros/${unpaid.data.sale.id}/rating-link`, undefined, cookie);
+  check("No hay enlace para calificar antes del pago", unpaidLink.status === 409);
   const payAgain = await request("POST", `/api/cobros/${saleId}/pay`, { method: "qr" }, cookie);
   check("No crea segundo cobro", payAgain.status === 409);
 

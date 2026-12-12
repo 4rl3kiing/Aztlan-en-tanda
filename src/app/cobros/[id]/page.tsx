@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { use, useCallback, useEffect, useState } from "react";
 import { QrCharge, type ChargeView } from "@/components/QrCharge";
+import { RatingPrompt } from "@/components/RatingPrompt";
 import { api, money } from "@/lib/ui";
 
 interface SaleDetail { sale: { id: string; description: string; amount: number; status: string; paidAt: string | null; createdAt: string }; vendor: { name: string; stallName: string } | null }
@@ -46,6 +47,9 @@ export default function CobroPage({ params }: { params: Promise<{ id: string }> 
           {sale.paidAt && <p className="text-sm text-stone-600">{new Date(sale.paidAt).toLocaleString("es-MX", { dateStyle: "medium", timeStyle: "short" })}</p>}
           <Link href="/cobros" className="btn mt-4">Nuevo cobro</Link>
         </div>
+      ) : null}
+      {sale.status === "pagado" ? (
+        <div className="mt-4"><RatingPrompt saleId={sale.id} /></div>
       ) : charge ? (
         <div className="mt-6"><QrCharge charge={charge} amount={sale.amount} concept={sale.description} onPaid={() => { setCharge(null); void load(); }} onClose={() => setCharge(null)} /></div>
       ) : (

@@ -79,6 +79,7 @@ export default function Home() {
               <li>✓ QR en pantalla o solicitud directa al celular del cliente</li>
               <li>✓ Sin terminal ni tarjeta: de banco a banco con CoDi</li>
               <li>✓ Corte del día con lo cobrado y lo pendiente</li>
+              <li>✓ Calificaciones verificadas: solo califica quien pagó con CoDi</li>
               <li>✓ Detección de pagos dobles para devolverlos</li>
             </ul>
           </div>

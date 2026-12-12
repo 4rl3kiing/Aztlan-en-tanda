@@ -206,6 +206,15 @@ export interface AuditEntry {
   prevHash: string;
   hash: string;
 }
+/** Calificación de un puesto: solo de una venta pagada por CoDi, una por venta. */
+export interface Rating {
+  id: string;
+  vendorId: string;
+  saleId: string;
+  stars: 1 | 2 | 3 | 4 | 5;
+  comment: string | null;
+  createdAt: string;
+}
 export interface ParticipantAccount { id: string; phone: string; createdAt: string; }
 export interface OtpChallenge { id: string; phone: string; codeHash: string; expiresAt: string; attempts: number; consumedAt: string | null; createdAt: string; }
 export interface Invitation { id: string; tandaId: string; phone: string; codeHash: string; expiresAt: string; consumedAt: string | null; createdAt: string; }
@@ -254,6 +263,7 @@ export interface DbShape {
   payouts: Payout[];
   auditLog: AuditEntry[];
   accountAlerts: AccountAlert[];
+  ratings: Rating[];
   seeded: boolean;
 }
 
