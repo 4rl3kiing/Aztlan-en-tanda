@@ -6,7 +6,7 @@ import { api, cadenceLabel, fmtDate, money } from "@/lib/ui";
 type Item = {
   tanda: { id: string; groupName: string; organizerName: string; installmentAmount: number; installments: number; cadence: string; status: string };
   participantId: string; turnOrder: number; status: string; paidInstallments: number; totalInstallments: number;
-  myTurnDate: string; myTurnReceived: boolean; potAmount: number; overdueCount: number; refundOwed: number;
+  myTurnDate: string; myTurnReceived: boolean; potAmount: number; overdueCount: number; refundOwed: number; termsPending: boolean;
   nextPayment: { installmentNumber: number; amount: number; dueDate: string; overdue: boolean; catchUp: boolean } | null;
 };
 type Waiting = { tanda: { id: string; groupName: string }; position: number };
@@ -45,11 +45,11 @@ export default function MisTandasPage() {
                   <p className="text-lg font-bold">{it.tanda.groupName}</p>
                   <p className="text-sm text-stone-500">{money(it.tanda.installmentAmount)} {cadenceLabel(it.tanda.cadence)} · organiza {it.tanda.organizerName}</p>
                 </div>
-                {it.status === "completado" ? <span className="badge badge-ok">Completaste</span> : it.status === "abandonado" ? <span className="badge badge-muted">Saliste</span> : it.overdueCount > 0 ? <span className="badge badge-bad">{it.overdueCount} atrasada(s)</span> : <span className="badge badge-ok">Al corriente</span>}
+                {it.termsPending ? <span className="badge badge-warn">Acepta el acuerdo</span> : it.status === "completado" ? <span className="badge badge-ok">Completaste</span> : it.status === "abandonado" ? <span className="badge badge-muted">Saliste</span> : it.overdueCount > 0 ? <span className="badge badge-bad">{it.overdueCount} atrasada(s)</span> : <span className="badge badge-ok">Al corriente</span>}
               </div>
               <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl bg-jade-50 p-3">
                 <div><p className="text-xs text-stone-500">Te toca recibir</p><p className="font-bold text-jade-900">{money(it.potAmount)}</p><p className="text-xs text-stone-600">Turno #{it.turnOrder} · {it.myTurnReceived ? "ya recibido ✓" : fmtDate(it.myTurnDate)}</p></div>
-                <div><p className="text-xs text-stone-500">Próxima cuota</p>{n ? (<><p className={`font-bold ${n.overdue ? "text-red-700" : ""}`}>{money(n.amount)}</p><p className="text-xs text-stone-600">{n.catchUp ? "reposición, cuanto antes" : `${n.overdue ? "venció" : "vence"} ${fmtDate(n.dueDate)}`}</p></>) : <p className="font-bold">Nada pendiente</p>}</div>
+                <div><p className="text-xs text-stone-500">Próxima cuota</p>{n ? (<><p className={`font-bold ${n.overdue ? "text-red-700" : ""}`}>{money(n.amount)}</p><p className="text-xs text-stone-600">{n.installmentNumber === 0 ? "garantía, antes de empezar" : n.catchUp ? "reposición, cuanto antes" : `${n.overdue ? "venció" : "vence"} ${fmtDate(n.dueDate)}`}</p></>) : <p className="font-bold">Nada pendiente</p>}</div>
               </div>
               <div className="mt-3 flex items-center gap-3">
                 <div className="h-2 flex-1 overflow-hidden rounded-full bg-stone-200"><div className="h-full bg-jade-600" style={{ width: `${pct}%` }} /></div>

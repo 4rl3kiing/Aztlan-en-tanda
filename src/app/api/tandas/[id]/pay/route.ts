@@ -19,9 +19,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       const participant = detail.participants.find((p) => p.id === participantId && p.tandaId === id);
       if (!participant || participant.status !== "activo") throw new HttpError(404, "Participante no encontrado o no activo.");
       if (auth.actor.role === "participant" && participant.phone !== auth.actor.subject) throw new HttpError(403, "Un participante solo puede pagar su propio turno.");
+      if (auth.actor.role === "participant" && !participant.termsAcceptedAt) throw new HttpError(409, "Antes de pagar, acepta el acuerdo de la tanda.");
       const next = detail.payments.filter((p) => p.participantId === participantId && p.status === "pendiente").sort((a, b) => a.installmentNumber - b.installmentNumber)[0];
       if (!next) throw new HttpError(409, "Este participante ya completó todos sus pagos.");
-      const concept = `${detail.tanda.groupName} turno ${next.installmentNumber}/${detail.tanda.installments}`;
+      const concept = next.installmentNumber === 0 ? `${detail.tanda.groupName} garantia` : `${detail.tanda.groupName} turno ${next.installmentNumber}/${detail.tanda.installments}`;
       const attempt = reserveAttempt(db, { kind: "tanda", operationId: next.id, tandaId: id, participantId, method, amount: next.amount, numRef: next.numRef, concept, phone: method === "push" ? participant.phone : undefined });
       next.activeAttemptId = attempt.id; next.chargeMethod = method;
       return { attempt: { ...attempt }, phone: participant.phone };

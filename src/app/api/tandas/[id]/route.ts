@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getTandaDetail, isOverdue, paidCount, readDb, turnDueDate } from "@/lib/db";
+import { getTandaDetail, isOverdue, paidCount, readDb, reliability, termsHashFor, termsText, turnDueDate } from "@/lib/db";
+import { verifyAudit } from "@/lib/audit";
 import { requireActor } from "@/lib/auth";
 import { participantDto, paymentDto, refundDto, tandaDto, vendorDto } from "@/lib/dto";
 import { handle, HttpError } from "@/lib/http";
@@ -18,8 +19,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const participants = detail.participants.map((p) => {
       const pending = detail.payments.filter((x) => x.participantId === p.id && x.status === "pendiente").sort((a, b) => a.installmentNumber - b.installmentNumber);
       const next = pending[0];
+      const g = detail.payments.find((x) => x.participantId === p.id && x.installmentNumber === 0);
+      const guarantee = !tanda.guaranteeEnabled || !g ? null : g.guaranteeUsedAt ? "usada" : g.status === "pagado" ? "depositada" : "pendiente";
       return {
         ...participantDto(p), paidInstallments: paidCount(db, p.id), totalInstallments: tanda.installments,
+        guarantee, termsAccepted: !!p.termsAcceptedAt,
+        ...(isAdmin ? { reliability: reliability(db, p.phone), termsAcceptedAt: p.termsAcceptedAt ?? null } : {}),
         overdueCount: p.status === "activo" ? pending.filter((x) => isOverdue(tanda, x)).length : 0,
         nextPayment: next && p.status === "activo" ? { installmentNumber: next.installmentNumber, amount: next.amount, dueDate: turnDueDate(tanda, next.installmentNumber), catchUp: !!next.catchUp } : null,
         ...(isAdmin && p.refundOwed ? { refundOwed: p.refundOwed, refundPaidAt: p.refundPaidAt ?? null } : {}),
@@ -27,8 +32,11 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     });
     const waitlist = detail.waitlist.map(({ id: entryId, position, createdAt, name }) => ({ id: entryId, position, createdAt, ...(isAdmin ? { name } : {}) }));
     const duplicateRefunds = isAdmin ? db.duplicatePayments.filter((d) => d.tandaId === id).map(refundDto) : undefined;
+    const integrity = verifyAudit(db);
+    const myTerms = mine ? { text: termsText(tanda, mine.turnOrder), hash: termsHashFor(tanda, mine.turnOrder), acceptedAt: mine.termsAcceptedAt ?? null } : null;
     return NextResponse.json({
-      role: auth.actor.role, myParticipantId: mine?.id ?? null,
+      role: auth.actor.role, myParticipantId: mine?.id ?? null, myTerms,
+      audit: { valid: integrity.valid, head: integrity.head.slice(0, 16), entries: db.auditLog.filter((e) => e.tandaId === id).length },
       tanda: tandaDto(tanda), vendor: vendorDto(detail.vendor), participants, payments: detail.payments.map(paymentDto), waitlist, turns: detail.turns,
       ...(duplicateRefunds ? { duplicateRefunds } : {}),
     });

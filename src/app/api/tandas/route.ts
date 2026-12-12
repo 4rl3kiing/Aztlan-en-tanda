@@ -32,7 +32,7 @@ export async function POST(req: Request) {
     if (!organizerName || organizerName.length > 80 || !groupName || groupName.length > 100 || !Number.isSafeInteger(amountPerTurn) || amountPerTurn < 1 || amountPerTurn > 1_000_000 || !Number.isSafeInteger(members) || members < 2 || members > 20 || !validDate(startDate) || !["semanal", "quincenal"].includes(String(body.cadence))) {
       throw new HttpError(400, "Datos inválidos. Monto entero, entre 2 y 20 integrantes, cadencia válida y fecha real requerida.");
     }
-    const tanda = await withDbLock((db) => createTanda(db, { organizerName, groupName, amountPerTurn, members, cadence: body.cadence as "semanal" | "quincenal", startDate }));
+    const tanda = await withDbLock((db) => createTanda(db, { organizerName, groupName, amountPerTurn, members, cadence: body.cadence as "semanal" | "quincenal", startDate, guarantee: body.guarantee === true }));
     return NextResponse.json({ tanda: tandaDto(tanda) }, { status: 201 });
   });
 }

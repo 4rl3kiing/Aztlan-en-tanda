@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { activeParticipantCount, addToWaitlist, createParticipantWithPayments, getTandaDetail, withDbLock } from "@/lib/db";
 import { requireActor, verifySecretCode } from "@/lib/auth";
 import { participantDto } from "@/lib/dto";
+import { appendAudit } from "@/lib/audit";
 import { handle, readJson, requireRate, clientIp, HttpError } from "@/lib/http";
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return handle(async () => {
@@ -35,6 +36,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         return { statusName: "waitlisted" as const, position: entry.position };
       }
       const participant = createParticipantWithPayments(db, detail.tanda, name, phone);
+      appendAudit(db, id, "alta", `${participant.name} entró a la tanda en el turno #${participant.turnOrder}${auth.actor.role === "participant" ? " con invitación verificada por SMS" : " (agregada por la organizadora)"}`, { integrante: participant.name, turno: participant.turnOrder, via: auth.actor.role === "participant" ? "invitacion" : "organizadora" });
       return { statusName: "joined" as const, participant: participantDto(participant) };
     });
     return NextResponse.json(result.statusName === "waitlisted" ? { status: result.statusName, waitlist: { position: result.position } } : { status: result.statusName, participant: result.participant }, { status: 201 });

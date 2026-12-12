@@ -138,6 +138,23 @@ try {
   check("Participante no paga turno ajeno", pPayOther.status === 403 || pPayOther.status === 404);
   const pCreateSale = await request("POST", "/api/cobros", { vendorName: "X", stallName: "Y", description: "Z", amount: 10 }, pCookie);
   check("Participante no crea cobros de admin", pCreateSale.status === 401);
+  // Acuerdo digital: sin aceptarlo no se paga; la huella debe coincidir.
+  const payNoTerms = await request("POST", `/api/tandas/${tanda2.data.tanda.id}/pay`, { participantId: joinInvite.data.participant.id, method: "push" }, pCookie);
+  check("Sin aceptar el acuerdo no se puede pagar", payNoTerms.status === 409);
+  const pTerms = (await request("GET", `/api/tandas/${tanda2.data.tanda.id}`, undefined, pCookie)).data.myTerms;
+  check("El integrante ve su acuerdo con huella", typeof pTerms?.text === "string" && pTerms.text.includes("Recibiré la bolsa") && /^[0-9a-f]{64}$/.test(pTerms.hash ?? ""));
+  const badAccept = await request("POST", `/api/tandas/${tanda2.data.tanda.id}/accept`, { hash: "0".repeat(64) }, pCookie);
+  check("Aceptar un acuerdo distinto se rechaza", badAccept.status === 409);
+  const okAccept = await request("POST", `/api/tandas/${tanda2.data.tanda.id}/accept`, { hash: pTerms?.hash }, pCookie);
+  check("Acepta el acuerdo exacto", okAccept.status === 200 && !!okAccept.data.acceptedAt);
+  const payTerms = await request("POST", `/api/tandas/${tanda2.data.tanda.id}/pay`, { participantId: joinInvite.data.participant.id, method: "push" }, pCookie);
+  check("Con el acuerdo aceptado ya puede pagar", payTerms.status === 200 && payTerms.data.charge?.verify?.numRef?.length > 0);
+  const audit2 = await request("GET", `/api/tandas/${tanda2.data.tanda.id}/audit`, undefined, pCookie);
+  check("Bitácora íntegra con el acuerdo registrado", audit2.status === 200 && audit2.data.integrity?.valid === true && audit2.data.entries.some((e) => e.type === "acuerdo_aceptado") && !JSON.stringify(audit2.data).includes("5599998877"));
+  const repu = await request("GET", "/api/reputation?phone=5599998877", undefined, cookie);
+  check("Organizadora consulta puntualidad antes de invitar", repu.status === 200 && typeof repu.data.reliability?.level === "string");
+  const repuP = await request("GET", "/api/reputation?phone=5599998877", undefined, pCookie);
+  check("Un integrante no consulta la puntualidad de otros", repuP.status === 401);
   const myTandas = await request("GET", "/api/me/tandas", undefined, pCookie);
   check("Mis tandas lista la tanda del participante", myTandas.status === 200 && myTandas.data.tandas?.some((t) => t.tanda.id === tanda2.data.tanda.id && t.nextPayment?.amount === 100));
   const adminMine = await request("GET", "/api/me/tandas", undefined, cookie);
@@ -185,6 +202,31 @@ try {
   check("Marca reembolso de quien salió", refundB.status === 200 && refundB.data.amount === 50);
   const refundAgain = await request("POST", "/api/refunds", { participantId: mB.data.participant.id }, cookie);
   check("No marca dos veces el mismo reembolso", refundAgain.status === 409);
+  // Garantía: se paga primero, cubre un atraso una sola vez y la bolsa solo se entrega a quien va al corriente.
+  const past = new Date(Date.now() - 21 * 864e5).toISOString().slice(0, 10);
+  const tg = await request("POST", "/api/tandas", { organizerName: "Test", groupName: "Tanda Garantía", amountPerTurn: 80, members: 2, cadence: "semanal", startDate: past, guarantee: true }, cookie);
+  check("Crea tanda con garantía", tg.status === 201 && tg.data.tanda?.guaranteeEnabled === true);
+  const gx = await request("POST", `/api/tandas/${tg.data.tanda.id}/join`, { name: "Xóchitl", phone: "5541414141" }, cookie);
+  const gy = await request("POST", `/api/tandas/${tg.data.tanda.id}/join`, { name: "Yolanda", phone: "5542424242" }, cookie);
+  const payG = await request("POST", `/api/tandas/${tg.data.tanda.id}/pay`, { participantId: gx.data.participant.id, method: "qr" }, cookie);
+  check("Lo primero que se cobra es la garantía", payG.status === 200 && payG.data.payment?.installmentNumber === 0);
+  await request("POST", `/api/attempts/${payG.data.charge.attemptId}/simulate`, {}, cookie);
+  const cover = await request("POST", `/api/tandas/${tg.data.tanda.id}/guarantee`, { participantId: gx.data.participant.id }, cookie);
+  check("La garantía cubre la cuota atrasada", cover.status === 200 && cover.data.covered?.installmentNumber === 1);
+  const coverAgain = await request("POST", `/api/tandas/${tg.data.tanda.id}/guarantee`, { participantId: gx.data.participant.id }, cookie);
+  check("La garantía solo se usa una vez", coverAgain.status === 409);
+  const coverNone = await request("POST", `/api/tandas/${tg.data.tanda.id}/guarantee`, { participantId: gy.data.participant.id }, cookie);
+  check("Sin garantía depositada no hay qué usar", coverNone.status === 409);
+  for (let i = 0; i < 2; i++) {
+    const py = await request("POST", `/api/tandas/${tg.data.tanda.id}/pay`, { participantId: gy.data.participant.id, method: "qr" }, cookie);
+    await request("POST", `/api/attempts/${py.data.charge.attemptId}/simulate`, {}, cookie);
+  }
+  const gDetail = await request("GET", `/api/tandas/${tg.data.tanda.id}`, undefined, cookie);
+  check("Turno 1 completo con cuota cubierta por garantía", gDetail.data.turns?.[0]?.complete === true && gDetail.data.payments.some((p) => p.coveredByGuarantee));
+  const payoutLate = await request("POST", `/api/tandas/${tg.data.tanda.id}/payouts`, { turn: 1, method: "transferencia", reference: "" }, cookie);
+  check("No se entrega la bolsa a quien tiene cuotas atrasadas", payoutLate.status === 409 && /atrasadas/.test(payoutLate.data.error ?? ""));
+  const gAudit = await request("GET", `/api/tandas/${tg.data.tanda.id}/audit`, undefined, cookie);
+  check("Bitácora registra garantía depositada y usada", ["garantia_depositada", "garantia_usada", "alta", "tanda_creada"].every((t) => gAudit.data.entries?.some((e) => e.type === t)));
   // N2: x-forwarded-for no confiable no evade el límite de login
   let lastLoginStatus = 0;
   for (let i = 0; i < 6; i++) {

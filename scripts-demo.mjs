@@ -21,6 +21,7 @@ const env = {
   AZTLAN_SESSION_SECRET: "demo-local-session-secret-no-usar-en-produccion",
   AZTLAN_DB_PATH: path.join(dir, "db.json"),
   AZTLAN_CHARGE_EXPIRATION_SECONDS: "900",
+  AZTLAN_COBRO_BENEFICIARIO: "Rosa Hernández · Banco (demo)",
 };
 delete env.DATABASE_URL;
 console.log(`

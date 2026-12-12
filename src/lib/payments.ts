@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import type { ChargeAttempt, DbShape } from "./types";
 import { HttpError } from "./http";
 import { uid, updateTandaStatus } from "./db";
+import { appendAudit } from "./audit";
+import type { Participant, Tanda } from "./types";
 
 export type PaymentEventType = "codi.qr.payment_received" | "codi.pn.payment_received";
 export interface PaymentEvent {
@@ -83,6 +85,7 @@ export function applyPayment(db: DbShape, ev: PaymentEvent, opts: ApplyOptions):
     if (attempt && attempt.status !== "pagado") { attempt.status = "duplicado"; attempt.paidAt = now; }
     db.duplicatePayments.push({ id: uid("dup"), kind, operationId, tandaId: payment?.tandaId ?? null, attemptId: attempt?.id ?? null, transactionId: ev.transactionId, amount, receivedAt: now, refundedAt: null });
     console.warn("aztlan pago duplicado: requiere reembolso", { kind, operationId });
+    if (payment) appendAudit(db, payment.tandaId, "pago_doble", `Pago doble de $${amount} recibido: queda por devolver`, { monto: amount, transaccion: ev.transactionId.slice(-8) });
     return { duplicate: false, kind, operationId, duplicatePayment: true, refundRequired: true };
   }
   if (attempt) { attempt.status = "pagado"; attempt.paidAt = now; attempt.transactionId ??= ev.transactionId; }
@@ -91,13 +94,16 @@ export function applyPayment(db: DbShape, ev: PaymentEvent, opts: ApplyOptions):
   if (payment) {
     const participant = db.participants.find((p) => p.id === payment.participantId && p.tandaId === payment.tandaId);
     const tanda = db.tandas.find((t) => t.id === payment.tandaId);
+    const label = payment.installmentNumber === 0 ? "garantía" : `cuota ${payment.installmentNumber}`;
     if (participant?.status === "abandonado") {
       // Cobro que el banco confirmó después de abandonar: también se le devuelve.
       participant.refundOwed = (participant.refundOwed ?? 0) + payment.amount;
       participant.refundPaidAt = null;
       refundRequired = true;
-    } else if (participant && tanda && participant.status === "activo" && db.payments.filter((p) => p.participantId === participant.id && p.status === "pagado").length >= tanda.installments) {
-      participant.status = "completado";
+      appendAudit(db, payment.tandaId, "pago_tras_baja", `Pago de ${participant.name} (${label}) confirmado después de su baja: se suma a su reembolso`, { integrante: participant.name, monto: payment.amount, transaccion: ev.transactionId.slice(-8) });
+    } else if (participant && tanda) {
+      appendAudit(db, payment.tandaId, payment.installmentNumber === 0 ? "garantia_depositada" : "pago", `${participant.name} pagó su ${label} de $${payment.amount} por CoDi`, { integrante: participant.name, cuota: payment.installmentNumber, monto: payment.amount, metodo: attempt?.method ?? null, transaccion: ev.transactionId.slice(-8) });
+      completeIfDone(db, tanda, participant);
     }
     if (tanda) updateTandaStatus(db, tanda);
   }
@@ -108,4 +114,19 @@ export function applyPayment(db: DbShape, ev: PaymentEvent, opts: ApplyOptions):
 export function mockPaymentEvent(attempt: ChargeAttempt): PaymentEvent {
   const transactionId = attempt.method === "push" && attempt.transactionId ? attempt.transactionId : `mock-pay-${crypto.randomUUID()}`;
   return { type: attempt.method === "qr" ? "codi.qr.payment_received" : "codi.pn.payment_received", transactionId, codiQrId: attempt.qrId ?? undefined, attemptRef: attempt.id };
+}
+
+/** Al completar todas sus cuotas (1..n), el integrante termina y, si dejó una
+ * garantía que no se usó, queda registrada para devolvérsela. */
+export function completeIfDone(db: DbShape, tanda: Tanda, participant: Participant): void {
+  if (participant.status !== "activo") return;
+  const mine = db.payments.filter((p) => p.participantId === participant.id);
+  if (mine.filter((p) => p.installmentNumber >= 1 && p.status === "pagado").length < tanda.installments) return;
+  participant.status = "completado";
+  const guarantee = mine.find((p) => p.installmentNumber === 0);
+  if (guarantee?.status === "pagado" && !guarantee.guaranteeUsedAt) {
+    participant.refundOwed = (participant.refundOwed ?? 0) + guarantee.amount;
+    participant.refundPaidAt = null;
+  }
+  appendAudit(db, tanda.id, "completado", `${participant.name} completó sus ${tanda.installments} cuotas${guarantee?.status === "pagado" && !guarantee.guaranteeUsedAt ? `; se le devuelve su garantía de $${guarantee.amount}` : ""}`, { integrante: participant.name });
 }

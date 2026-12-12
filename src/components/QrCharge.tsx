@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, money } from "@/lib/ui";
 
-export type ChargeView = { attemptId: string; qr: string; qrImage: string | null; mode: "mock" | "real"; method: "qr" | "push"; expiresAt: string };
+export type ChargeView = { attemptId: string; qr: string; qrImage: string | null; mode: "mock" | "real"; method: "qr" | "push"; expiresAt: string; verify?: { concept: string; numRef: string; amount: number; beneficiary: string | null } };
 type Status = { status: string; operationPaid: boolean };
 
 /** Muestra el cobro CoDi (QR o push), consulta su estado cada 3 s y cambia
@@ -61,6 +61,18 @@ export function QrCharge({ charge, amount, concept, onPaid, onClose }: { charge:
         {expired ? "Este cobro venció. Genera uno nuevo." : charge.method === "qr" ? <>Vence en <span className="font-mono font-semibold">{mm}:{ss}</span> · esperando el pago…</> : <>Te llegó una solicitud de cobro CoDi. Vence en <span className="font-mono font-semibold">{mm}:{ss}</span></>}
       </p>
       {!expired && <div className="mx-auto mt-2 h-1.5 w-40 overflow-hidden rounded-full bg-stone-100"><div className="h-full w-1/3 animate-pulse rounded-full bg-cempa-400" /></div>}
+      {charge.verify && !expired && (
+        <div className="mx-auto mt-4 max-w-sm rounded-xl border border-jade-100 bg-jade-50 px-4 py-3 text-left text-sm">
+          <p className="font-semibold text-jade-900">🔒 Antes de confirmar, tu banco debe mostrar:</p>
+          <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 text-stone-700">
+            {charge.verify.beneficiary && (<><dt className="text-stone-500">Para</dt><dd className="font-medium">{charge.verify.beneficiary}</dd></>)}
+            <dt className="text-stone-500">Monto</dt><dd className="font-medium">{money(charge.verify.amount)} MXN</dd>
+            <dt className="text-stone-500">Concepto</dt><dd className="font-medium">{charge.verify.concept}</dd>
+            <dt className="text-stone-500">Referencia</dt><dd className="font-mono font-medium">{charge.verify.numRef}</dd>
+          </dl>
+          <p className="mt-2 text-xs text-stone-500">Si algo no coincide, no pagues. Paga solo QR que veas dentro de Aztlan en Tanda, nunca uno que te manden por foto.</p>
+        </div>
+      )}
       <div className="mt-4 flex flex-wrap justify-center gap-2">
         {charge.mode === "mock" && !expired && <button disabled={busy} onClick={() => void act("simulate")} className="btn btn-sm">Simular pago (demo)</button>}
         {charge.mode === "real" && <button disabled={busy} onClick={() => void act("verify")} className="btn-outline btn-sm">Ya pagué: verificar con Pey</button>}

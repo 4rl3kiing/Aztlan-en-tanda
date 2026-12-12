@@ -75,5 +75,8 @@ export function failAttempt(db: DbShape, attemptId: string): void {
 
 /** Datos del cobro que ve quien paga (sin teléfonos ni referencias internas). */
 export function chargeView(attemptId: string, charge: PeyCharge) {
-  return { attemptId, qr: charge.qr, qrImage: charge.qrImage, mode: charge.mode, method: charge.method, expiresAt: charge.expiresAt };
+  // Lo que la app bancaria debe mostrar antes de confirmar: si el QR fue
+  // alterado (otra cuenta, otro monto), el pagador lo nota ahí.
+  const beneficiary = (process.env.AZTLAN_COBRO_BENEFICIARIO ?? "").slice(0, 60) || null;
+  return { attemptId, qr: charge.qr, qrImage: charge.qrImage, mode: charge.mode, method: charge.method, expiresAt: charge.expiresAt, verify: { concept: charge.concept, numRef: charge.numRef, amount: charge.amount, beneficiary } };
 }

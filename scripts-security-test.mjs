@@ -25,6 +25,12 @@ try{
   // Webhook real firmado: apiKeyId/concepto/importe/método y secreto corto
   const secret="whsec_"+Buffer.alloc(32,7).toString("base64");
   const db={vendors:[],sales:[{id:"sal_2",vendorId:"ven_1",description:"Despensa QR",amount:320,status:"pendiente",numRef:"7654321",transactionId:null,chargeMethod:"qr",activeAttemptId:"att_2",paidAt:null,createdAt:new Date().toISOString()},{id:"sal_1",vendorId:"ven_1",description:"Venta real",amount:150,status:"pendiente",numRef:"1234567",transactionId:"txn-real-1",chargeMethod:"qr",activeAttemptId:"att_1",paidAt:null,createdAt:new Date().toISOString()}],tandas:[],participants:[],payments:[],waitlist:[],processedWebhooks:[],chargeAttempts:[{id:"att_1",kind:"cobro",operationId:"sal_1",tandaId:null,participantId:null,method:"qr",amount:150,numRef:"1234567",concept:"Venta real",idempotencyKey:"idem-1",transactionId:"txn-real-1",phoneHash:null,status:"pendiente",expiresAt:new Date(Date.now()+3600_000).toISOString(),createdAt:new Date().toISOString(),paidAt:null},{id:"att_2",kind:"cobro",operationId:"sal_2",tandaId:null,participantId:null,method:"qr",amount:320,numRef:"7654321",concept:"Despensa QR",idempotencyKey:"idem-2",transactionId:null,qrId:"35a13c183a",phoneHash:null,status:"pendiente",expiresAt:new Date(Date.now()+3600_000).toISOString(),createdAt:new Date().toISOString(),paidAt:null}],participantAccounts:[],otpChallenges:[],invitations:[],revokedSessions:[],loginAttempts:[],seeded:false};
+  // Bitácora con una entrada alterada después de escribirse: la cadena debe romperse.
+  const eh=(e)=>crypto.createHash("sha256").update(JSON.stringify([e.seq,e.tandaId,e.at,e.type,e.summary,Object.keys(e.data).sort().map((k)=>[k,e.data[k]]),e.prevHash])).digest("hex");
+  db.tandas=[{id:"tnd_a",kind:"familiar",vendorId:"ven_1",productId:null,groupName:"Tanda A",organizerName:"Ana",totalAmount:100,installments:2,installmentAmount:100,cadence:"semanal",stock:2,startDate:"2026-12-01",status:"abierta",createdAt:new Date().toISOString()}];
+  const e1={seq:1,tandaId:"tnd_a",at:"2026-12-01T10:00:00.000Z",type:"pago",summary:"Ana pagó su cuota 1 de $100 por CoDi",data:{monto:100},prevHash:"0".repeat(64)}; e1.hash=eh(e1);
+  const e2={seq:2,tandaId:"tnd_a",at:"2026-12-02T10:00:00.000Z",type:"entrega",summary:"Bolsa del turno #1 entregada",data:{monto:200},prevHash:e1.hash}; e2.hash=eh(e2);
+  db.auditLog=[{...e1,summary:"Ana pagó su cuota 1 de $1000 por CoDi"},e2];
   await writeFile(path.join(temp,"db.json"),JSON.stringify(db));
   server=await start(3102,{...baseEnv,NODE_ENV:"development",PEY_MOCK:"0",APP_URL:"https://example.test",AZTLAN_ALLOW_JSON_DEMO:"1",PEY_API_KEY:"fake",PEY_API_KEY_ID:"key-1",PEY_WEBHOOK_SECRET:secret,AZTLAN_TRUST_PROXY:"1"},temp);
   async function webhook(body){
@@ -51,6 +57,8 @@ try{
   const withCookie=(c)=>fetch("http://127.0.0.1:3102/api/cobros",{headers:{Cookie:c}}).then(r=>r.status);
   check("Cookie con prefijo __Host- autoriza",await withCookie(`__Host-aztlan_session=${token}`)===200);
   check("Cookie sin prefijo se ignora en modo seguro",await withCookie(`aztlan_session=${token}`)===401);
+  const tampered=await fetch("http://127.0.0.1:3102/api/tandas/tnd_a/audit",{headers:{Cookie:`__Host-aztlan_session=${token}`}}).then(r=>r.json());
+  check("Bitácora alterada se detecta",tampered.integrity?.valid===false && tampered.integrity?.brokenAt===1);
   // IP real: el primer X-Forwarded-For lo inventa el cliente; cuenta el del proxy
   const login=(xff,pw)=>fetch("http://127.0.0.1:3102/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json",Origin:"https://example.test","x-forwarded-for":xff},body:JSON.stringify({password:pw})}).then(r=>r.status);
   let last=0; for(let i=0;i<6;i++) last=await login(`10.0.0.${i}, 198.51.100.7`,"incorrecta");

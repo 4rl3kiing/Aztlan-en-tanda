@@ -7,16 +7,17 @@ import type { Cadence, Conciliation, DbShape, Participant, Payment, Sale, Tanda,
 import { mxDate, todayMx } from "./types";
 import { assertAppConfiguration, seedDemoEnabled } from "./config";
 import { readPostgresState, withPostgresState } from "./postgres";
+import { appendAudit } from "./audit";
 
 const DB_PATH = process.env.AZTLAN_DB_PATH ?? path.join(process.cwd(), "data", "db.json");
 export const uid = (prefix: string) => `${prefix}_${crypto.randomUUID()}`;
 export const randomNumRef = (): string => String(crypto.randomInt(1_000_000, 10_000_000));
 export function emptyDb(): DbShape {
-  return { vendors: [], sales: [], tandas: [], participants: [], payments: [], waitlist: [], processedWebhooks: [], chargeAttempts: [], participantAccounts: [], otpChallenges: [], invitations: [], revokedSessions: [], loginAttempts: [], duplicatePayments: [], payouts: [], seeded: false };
+  return { vendors: [], sales: [], tandas: [], participants: [], payments: [], waitlist: [], processedWebhooks: [], chargeAttempts: [], participantAccounts: [], otpChallenges: [], invitations: [], revokedSessions: [], loginAttempts: [], duplicatePayments: [], payouts: [], auditLog: [], seeded: false };
 }
 export function normalizeDb(raw: Partial<DbShape>): DbShape {
   const db = { ...emptyDb(), ...raw } as DbShape;
-  const collections = ["vendors","sales","tandas","participants","payments","waitlist","processedWebhooks","chargeAttempts","participantAccounts","otpChallenges","invitations","revokedSessions","loginAttempts","duplicatePayments","payouts"] as const;
+  const collections = ["vendors","sales","tandas","participants","payments","waitlist","processedWebhooks","chargeAttempts","participantAccounts","otpChallenges","invitations","revokedSessions","loginAttempts","duplicatePayments","payouts","auditLog"] as const;
   for (const k of collections) if (!Array.isArray(db[k])) throw new Error("La base local no cumple el esquema esperado. Recuperación manual desde respaldo requerida.");
   const now = Date.now();
   db.revokedSessions = db.revokedSessions.filter((s) => s.expiresAt > Math.floor(now/1000));
@@ -56,45 +57,79 @@ function seed(db: DbShape): DbShape {
     db.sales.push({ id: uid("sal"), vendorId, description, amount, status: paid ? "pagado" : "pendiente", numRef: String(1000001 + i), transactionId: paid ? `mock-pay-seed-sale-${i}` : null, chargeMethod: paid ? "qr" : null, paidAt: paid ? iso(0, hour) : null, createdAt: iso(0, hour - 0.2) });
   });
 
-  // PARTE 2 — Tanda Familia Hernández
-  const tandaId = uid("tnd");
-  const tanda: Tanda = { id: tandaId, kind: "familiar", vendorId: organizerId, productId: null, groupName: "Tanda Familia Hernández", organizerName: "Rosa Hernández", totalAmount: 500, installments: 8, installmentAmount: 500, cadence: "semanal", stock: 8, startDate: shift(-21), status: "llena", createdAt: iso(25) };
-  db.tandas.push(tanda);
-  // [nombre, celular, cuotas pagadas]
-  const members: [string, string, number[]][] = [
-    ["Rosa Hernández", "5512345678", [1, 2, 3, 4]],
-    ["Luis Hernández", "5522223344", [1, 2, 3, 4]],
-    ["Ana Torres", "5533334455", [1, 2, 3, 4]],
-    ["Beto Ramírez", "5544445566", [1, 2]],
-    ["Lupe Hernández", "5555556677", [1, 2, 3]],
-    ["Toño Gómez", "5566667788", [1, 2, 3]],
-    ["Mari Sánchez", "5577778899", [1, 2, 3, 4]],
-    ["Paco Hernández", "5588889900", [1, 2, 3]],
-  ];
-  const ids: string[] = [];
-  members.forEach(([name, phone, paid], idx) => {
-    const participant: Participant = { id: uid("par"), tandaId, name, phone, turnOrder: idx + 1, status: "activo", joinedAt: iso(25) };
-    ids.push(participant.id);
-    db.participants.push(participant);
-    for (let n = 1; n <= 8; n++) {
-      const isPaid = paid.includes(n);
-      db.payments.push({ id: uid("pay"), tandaId, participantId: participant.id, installmentNumber: n, amount: 500, status: isPaid ? "pagado" : "pendiente", numRef: randomNumRef(), transactionId: isPaid ? `mock-pay-seed-${idx}-${n}` : null, chargeMethod: isPaid ? (idx % 2 ? "push" : "qr") : null, paidAt: isPaid ? iso(21 - (n - 1) * 7 + 1, 10 + idx) : null, createdAt: iso(25) });
+  // PARTE 2 — Tandas. Los eventos se anotan en orden cronológico en la bitácora.
+  type Ev = { at: string; tandaId: string; type: string; summary: string; data: Record<string, string | number | boolean | null> };
+  const events: Ev[] = [];
+  const ev = (at: string, tandaId: string, type: string, summary: string, data: Ev["data"] = {}) => events.push({ at, tandaId, type, summary, data });
+  /** Crea una tanda con sus integrantes. pagos[i] = cuotas pagadas; tarde[i] = cuotas pagadas con días de retraso. */
+  function makeTanda(o: { groupName: string; organizer: string; vendor: string; amount: number; n: number; cadence: "semanal" | "quincenal"; startShift: number; guarantee: boolean; members: { name: string; phone: string; paid: number[]; late?: Record<number, number>; terms?: boolean; guaranteePaid?: boolean }[]; payouts: number }) {
+    const step = o.cadence === "semanal" ? 7 : 14;
+    const startDaysAgo = -o.startShift;
+    const t: Tanda = { id: uid("tnd"), kind: "familiar", vendorId: o.vendor, productId: null, groupName: o.groupName, organizerName: o.organizer, totalAmount: o.amount, installments: o.n, installmentAmount: o.amount, cadence: o.cadence, stock: o.n, startDate: shift(o.startShift), status: "abierta", createdAt: iso(startDaysAgo + 4), guaranteeEnabled: o.guarantee };
+    db.tandas.push(t);
+    ev(iso(startDaysAgo + 4, 9), t.id, "tanda_creada", `Tanda creada: ${o.n} integrantes, $${o.amount} ${o.cadence}${o.guarantee ? ", con garantía de una cuota" : ""}`, { integrantes: o.n, cuota: o.amount, cadencia: o.cadence, garantia: o.guarantee, inicio: t.startDate });
+    const ids: string[] = [];
+    o.members.forEach((m, idx) => {
+      const accepted = m.terms !== false;
+      const part: Participant = { id: uid("par"), tandaId: t.id, name: m.name, phone: m.phone, turnOrder: idx + 1, status: "activo", joinedAt: iso(startDaysAgo + 3), termsAcceptedAt: accepted ? iso(startDaysAgo + 3, 11 + idx) : null, termsHash: null };
+      part.termsHash = accepted ? termsHashFor(t, part.turnOrder) : null;
+      ids.push(part.id); db.participants.push(part);
+      ev(iso(startDaysAgo + 3, 10), t.id, "alta", `${m.name} entró a la tanda en el turno #${idx + 1} con invitación verificada por SMS`, { integrante: m.name, turno: idx + 1, via: "invitacion" });
+      if (accepted) ev(part.termsAcceptedAt!, t.id, "acuerdo_aceptado", `${m.name} aceptó el acuerdo de la tanda (turno #${idx + 1})`, { integrante: m.name, turno: idx + 1, huella: part.termsHash!.slice(0, 16) });
+      if (o.guarantee) {
+        const gPaid = m.guaranteePaid !== false;
+        const gAt = iso(startDaysAgo + 1, 10 + idx);
+        db.payments.push({ id: uid("pay"), tandaId: t.id, participantId: part.id, installmentNumber: 0, amount: o.amount, status: gPaid ? "pagado" : "pendiente", numRef: randomNumRef(), transactionId: gPaid ? `mock-pay-seed-g-${t.id.slice(-4)}-${idx}` : null, chargeMethod: gPaid ? "push" : null, paidAt: gPaid ? gAt : null, createdAt: iso(startDaysAgo + 3), guaranteeUsedAt: null });
+        if (gPaid) ev(gAt, t.id, "garantia_depositada", `${m.name} pagó su garantía de $${o.amount} por CoDi`, { integrante: m.name, cuota: 0, monto: o.amount, metodo: "push" });
+      }
+      for (let k = 1; k <= o.n; k++) {
+        const paid = m.paid.includes(k);
+        const due = startDaysAgo - (k - 1) * step;
+        const at = iso(due + 1 - (m.late?.[k] ?? 0), 10 + idx);
+        db.payments.push({ id: uid("pay"), tandaId: t.id, participantId: part.id, installmentNumber: k, amount: o.amount, status: paid ? "pagado" : "pendiente", numRef: randomNumRef(), transactionId: paid ? `mock-pay-seed-${t.id.slice(-4)}-${idx}-${k}` : null, chargeMethod: paid ? (idx % 2 ? "push" : "qr") : null, paidAt: paid ? at : null, createdAt: iso(startDaysAgo + 3) });
+        if (paid) ev(at, t.id, "pago", `${m.name} pagó su cuota ${k} de $${o.amount} por CoDi`, { integrante: m.name, cuota: k, monto: o.amount, metodo: idx % 2 ? "push" : "qr" });
+      }
+      if (m.paid.length >= o.n) part.status = "completado";
+    });
+    for (let k = 1; k <= o.payouts; k++) {
+      const at = iso(startDaysAgo - (k - 1) * step - 1, 18);
+      const ref = `SPEI ${8800 + k * 37}`;
+      db.payouts.push({ id: uid("out"), tandaId: t.id, turn: k, participantId: ids[k - 1], amount: o.amount * o.n, method: "transferencia", reference: ref, deliveredAt: at });
+      ev(at, t.id, "entrega", `Bolsa del turno #${k} entregada a ${o.members[k - 1].name}: $${o.amount * o.n} por transferencia (ref. ${ref})`, { turno: k, integrante: o.members[k - 1].name, monto: o.amount * o.n, metodo: "transferencia", referencia: ref });
     }
-  });
-  db.payouts.push(
-    { id: uid("out"), tandaId, turn: 1, participantId: ids[0], amount: 4000, method: "transferencia", reference: "SPEI 8841", deliveredAt: iso(20, 18) },
-    { id: uid("out"), tandaId, turn: 2, participantId: ids[1], amount: 4000, method: "transferencia", reference: "SPEI 9127", deliveredAt: iso(13, 18) },
-  );
-  db.waitlist.push({ id: uid("wai"), tandaId, name: "Carmen Ruiz", phone: "5599990011", position: 1, createdAt: iso(5) });
+    return { tanda: t, ids };
+  }
 
-  // Segunda tanda, recién creada y abierta (para mostrar invitaciones)
-  const t2: Tanda = { id: uid("tnd"), kind: "familiar", vendorId: officeId, productId: null, groupName: "Tanda Abarrotes La Esquina", organizerName: "Don Chema", totalAmount: 1000, installments: 6, installmentAmount: 1000, cadence: "quincenal", stock: 6, startDate: shift(7), status: "abierta", createdAt: iso(2) };
-  db.tandas.push(t2);
-  [["José María López", "5510101010"], ["Claudia Pérez", "5520202020"]].forEach(([name, phone], idx) => {
-    const participant: Participant = { id: uid("par"), tandaId: t2.id, name, phone, turnOrder: idx + 1, status: "activo", joinedAt: iso(2) };
-    db.participants.push(participant);
-    for (let n = 1; n <= 6; n++) db.payments.push({ id: uid("pay"), tandaId: t2.id, participantId: participant.id, installmentNumber: n, amount: 1000, status: "pendiente", numRef: randomNumRef(), transactionId: null, paidAt: null, createdAt: iso(2) });
-  });
+  // Tanda anterior, ya terminada: da historial de puntualidad (Beto se atrasó).
+  const past = makeTanda({ groupName: "Tanda Navidad 2025", organizer: "Rosa Hernández", vendor: organizerId, amount: 300, n: 4, cadence: "semanal", startShift: -120, guarantee: false, payouts: 4, members: [
+    { name: "Rosa Hernández", phone: "5512345678", paid: [1, 2, 3, 4] },
+    { name: "Luis Hernández", phone: "5522223344", paid: [1, 2, 3, 4] },
+    { name: "Ana Torres", phone: "5533334455", paid: [1, 2, 3, 4] },
+    { name: "Beto Ramírez", phone: "5544445566", paid: [1, 2, 3, 4], late: { 2: 4, 3: 6 } },
+  ] });
+  past.tanda.status = "cerrada";
+
+  // Tanda Familia Hernández: 8 personas, $500 semanales, empezó hace 3 semanas.
+  const fam = makeTanda({ groupName: "Tanda Familia Hernández", organizer: "Rosa Hernández", vendor: organizerId, amount: 500, n: 8, cadence: "semanal", startShift: -21, guarantee: true, payouts: 2, members: [
+    { name: "Rosa Hernández", phone: "5512345678", paid: [1, 2, 3, 4] },
+    { name: "Luis Hernández", phone: "5522223344", paid: [1, 2, 3, 4] },
+    { name: "Ana Torres", phone: "5533334455", paid: [1, 2, 3, 4] },
+    { name: "Beto Ramírez", phone: "5544445566", paid: [1, 2], late: { 2: 2 } },
+    { name: "Lupe Hernández", phone: "5555556677", paid: [1, 2, 3], terms: false },
+    { name: "Toño Gómez", phone: "5566667788", paid: [1, 2, 3] },
+    { name: "Mari Sánchez", phone: "5577778899", paid: [1, 2, 3, 4] },
+    { name: "Paco Hernández", phone: "5588889900", paid: [1, 2, 3] },
+  ] });
+  fam.tanda.status = "llena";
+  db.waitlist.push({ id: uid("wai"), tandaId: fam.tanda.id, name: "Carmen Ruiz", phone: "5599990011", position: 1, createdAt: iso(5) });
+
+  // Segunda tanda, recién creada y abierta (para mostrar invitaciones).
+  makeTanda({ groupName: "Tanda Abarrotes La Esquina", organizer: "Don Chema", vendor: officeId, amount: 1000, n: 6, cadence: "quincenal", startShift: 7, guarantee: true, payouts: 0, members: [
+    { name: "José María López", phone: "5510101010", paid: [], guaranteePaid: false },
+    { name: "Claudia Pérez", phone: "5520202020", paid: [], guaranteePaid: false },
+  ] });
+
+  events.sort((a, b) => a.at.localeCompare(b.at)).forEach((e) => appendAudit(db, e.tandaId, e.type, e.summary, e.data, e.at));
   db.seeded = true;
   return db;
 }
@@ -266,12 +301,13 @@ export function activeParticipantCount(db: DbShape, tandaId: string): number {
 
 export function paidCount(db: DbShape, participantId: string): number {
   return db.payments.filter(
-    (p) => p.participantId === participantId && p.status === "pagado",
+    (p) => p.participantId === participantId && p.status === "pagado" && p.installmentNumber >= 1,
   ).length;
 }
 
 /** Fecha límite (YYYY-MM-DD) de las cuotas del turno: inicio + (turno-1) x 7 o 14 días. */
 export function turnDueDate(tanda: Tanda, turn: number): string {
+  if (turn === 0) return tanda.startDate; // la garantía se paga antes del primer turno
   const d = new Date(`${tanda.startDate}T12:00:00.000Z`);
   d.setUTCDate(d.getUTCDate() + (turn - 1) * (tanda.cadence === "semanal" ? 7 : 14));
   return d.toISOString().slice(0, 10);
@@ -279,7 +315,51 @@ export function turnDueDate(tanda: Tanda, turn: number): string {
 /** Cuota atrasada: pendiente y su fecha límite ya pasó (las de reposición se
  * cobran primero pero no cuentan como atraso). */
 export function isOverdue(tanda: Tanda, payment: Payment, today = todayMx()): boolean {
-  return payment.status === "pendiente" && !payment.catchUp && turnDueDate(tanda, payment.installmentNumber) < today;
+  // La garantía (cuota 0) no cuenta como atraso: se exige antes de recibir la bolsa.
+  return payment.status === "pendiente" && !payment.catchUp && payment.installmentNumber >= 1 && turnDueDate(tanda, payment.installmentNumber) < today;
+}
+
+/** Texto exacto del acuerdo que acepta cada integrante: lo que paga, cuándo
+ * recibe y qué pasa si se atrasa o sale. Su SHA-256 queda guardado. */
+export function termsText(tanda: Tanda, turnOrder: number): string {
+  const pot = tanda.installmentAmount * tanda.installments;
+  const lines = [
+    `Acuerdo de la ${tanda.groupName}, organizada por ${tanda.organizerName}.`,
+    `1. Pagaré ${tanda.installments} cuotas de $${tanda.installmentAmount} MXN, ${tanda.cadence === "semanal" ? "cada semana" : "cada 15 días"}, a partir del ${tanda.startDate}, cada una a más tardar en la fecha límite de su turno.`,
+    `2. Recibiré la bolsa de $${pot} MXN en el turno #${turnOrder} (${turnDueDate(tanda, turnOrder)}), siempre que esté al corriente con mis cuotas.`,
+    `3. Las bolsas se entregan en orden y solo a quien va al corriente.`,
+    tanda.guaranteeEnabled
+      ? `4. Dejo una garantía de $${tanda.installmentAmount} MXN antes del primer turno. Si me atraso, se usa para cubrir mi cuota; si cumplo, se me devuelve al completar mis cuotas.`
+      : `4. Esta tanda no pide garantía.`,
+    `5. Si salgo antes de recibir mi turno, se me devuelve lo que pagué cuando alguien de la lista de espera ocupe mi lugar. Si ya recibí la bolsa, no puedo salir y debo terminar de pagar.`,
+    `6. Todos mis pagos se hacen por CoDi y quedan registrados en la bitácora de la tanda.`,
+  ];
+  return lines.join("\n");
+}
+export function termsHashFor(tanda: Tanda, turnOrder: number): string {
+  return crypto.createHash("sha256").update(termsText(tanda, turnOrder)).digest("hex");
+}
+
+/** Puntualidad de un celular en todas las tandas: cuotas pagadas a tiempo,
+ * tarde, atrasadas hoy y garantías usadas. Solo la ve la organizadora. */
+export function reliability(db: DbShape, phone: string, today = todayMx()) {
+  const mine = db.participants.filter((p) => p.phone === phone);
+  let onTime = 0, late = 0, overdueNow = 0, guaranteesUsed = 0, completed = 0;
+  for (const p of mine) {
+    const tanda = db.tandas.find((t) => t.id === p.tandaId);
+    if (!tanda) continue;
+    if (p.status === "completado") completed++;
+    for (const pay of db.payments.filter((x) => x.participantId === p.id && x.installmentNumber >= 1 && !x.catchUp)) {
+      const due = turnDueDate(tanda, pay.installmentNumber);
+      if (pay.coveredByGuarantee) { guaranteesUsed++; late++; continue; }
+      if (pay.status === "pagado" && pay.paidAt) { if (mxDate(pay.paidAt) <= due) onTime++; else late++; }
+      else if (p.status === "activo" && pay.status === "pendiente" && due < today) overdueNow++;
+    }
+  }
+  const total = onTime + late + overdueNow;
+  const pct = total ? Math.round((onTime / total) * 100) : null;
+  const level = total === 0 ? "nuevo" : pct! >= 90 && overdueNow === 0 ? "puntual" : pct! >= 70 ? "regular" : "riesgo";
+  return { tandas: mine.length, completed, onTime, late, overdueNow, guaranteesUsed, pct, level };
 }
 
 /** Estado de cada turno: quién recibe, cuántos pagaron, si está completo. */
@@ -347,6 +427,9 @@ export function createParticipantWithPayments(
     joinedAt: now,
   };
   db.participants.push(participant);
+  if (tanda.guaranteeEnabled) {
+    db.payments.push({ id: uid("pay"), tandaId: tanda.id, participantId: participant.id, installmentNumber: 0, amount: tanda.installmentAmount, status: "pendiente", numRef: randomNumRef(), transactionId: null, paidAt: null, createdAt: now, guaranteeUsedAt: null });
+  }
   for (let n = 1; n <= tanda.installments; n++) {
     const payment: Payment = {
       id: uid("pay"),
@@ -394,6 +477,7 @@ export function abandonAndPromote(
     .filter((p) => p.participantId === participant.id && p.status === "pagado" && p.paidAt)
     .reduce((sum, p) => sum + p.amount, 0);
   cancelActiveAttempts(db, participant.id);
+  appendAudit(db, tanda.id, "baja", `${participant.name} salió de la tanda (turno #${freedTurnOrder}); reembolso registrado: $${participant.refundOwed}`, { integrante: participant.name, turno: freedTurnOrder, reembolso: participant.refundOwed });
   const next = db.waitlist
     .filter((w) => w.tandaId === tanda.id)
     .sort((a, b) => a.position - b.position)[0];
@@ -412,6 +496,7 @@ export function abandonAndPromote(
     next.phone,
     freedTurnOrder,
   );
+  appendAudit(db, tanda.id, "promocion", `${promoted.name} entra desde la lista de espera al turno #${freedTurnOrder}`, { integrante: promoted.name, turno: freedTurnOrder });
   updateTandaStatus(db, tanda);
   return promoted;
 }
@@ -465,6 +550,7 @@ export function createTanda(
     members: number;
     cadence: Cadence;
     startDate: string;
+    guarantee?: boolean;
   },
 ): Tanda {
   const now = new Date().toISOString();
@@ -493,7 +579,9 @@ export function createTanda(
     startDate: input.startDate,
     status: "abierta",
     createdAt: now,
+    guaranteeEnabled: !!input.guarantee,
   };
   db.tandas.push(tanda);
+  appendAudit(db, tanda.id, "tanda_creada", `Tanda creada: ${input.members} integrantes, $${input.amountPerTurn} ${input.cadence}${input.guarantee ? ", con garantía de una cuota" : ""}`, { integrantes: input.members, cuota: input.amountPerTurn, cadencia: input.cadence, garantia: !!input.guarantee, inicio: input.startDate });
   return tanda;
 }

@@ -27,6 +27,7 @@ export async function GET(req: Request) {
         nextPayment: next ? { installmentNumber: next.installmentNumber, amount: next.amount, dueDate: turnDueDate(tanda, next.installmentNumber), overdue: isOverdue(tanda, next), catchUp: !!next.catchUp } : null,
         overdueCount: pending.filter((x) => isOverdue(tanda, x)).length,
         refundOwed: p.refundOwed && !p.refundPaidAt ? p.refundOwed : 0,
+        termsPending: p.status === "activo" && !p.termsAcceptedAt,
       };
     }).filter(Boolean);
     const waiting = db.waitlist.filter((w) => w.phone === phone).map((w) => {

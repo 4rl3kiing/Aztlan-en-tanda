@@ -73,6 +73,9 @@ export interface Tanda {
   startDate: string;
   status: "abierta" | "llena" | "cerrada";
   createdAt: string;
+  /** Cada integrante deja una cuota como garantía (cuota 0): cubre un atraso
+   * y se devuelve al completar todas sus cuotas. */
+  guaranteeEnabled?: boolean;
 }
 
 export interface Participant {
@@ -88,6 +91,10 @@ export interface Participant {
   refundOwed?: number;
   /** Cuándo el organizador registró que ya devolvió refundOwed. */
   refundPaidAt?: string | null;
+  /** Acuerdo de la tanda aceptado por el integrante con su sesión verificada. */
+  termsAcceptedAt?: string | null;
+  /** SHA-256 del texto exacto del acuerdo que aceptó. */
+  termsHash?: string | null;
 }
 
 /** Un pago = un turno de un integrante. installmentNumber es el número de turno. */
@@ -109,6 +116,10 @@ export interface Payment {
   /** Cuota de un turno ya cerrado antes de que el integrante entrara:
    * la debe (repone lo de quien abandonó) pero no reabre el turno. */
   catchUp?: boolean;
+  /** Cuota cubierta con la garantía del integrante (no con un pago nuevo). */
+  coveredByGuarantee?: boolean;
+  /** Solo la garantía (installmentNumber 0): cuándo se usó para cubrir un atraso. */
+  guaranteeUsedAt?: string | null;
 }
 
 export type ChargeAttemptStatus = "reservado" | "pendiente" | "pagado" | "expirado" | "fallido" | "cancelado" | "duplicado";
@@ -157,6 +168,18 @@ export interface Payout {
   reference: string;
   deliveredAt: string;
 }
+/** Bitácora verificable: cada entrada guarda el hash de la anterior, así que
+ * alterar o borrar una entrada rompe la cadena. */
+export interface AuditEntry {
+  seq: number;
+  tandaId: string | null;
+  at: string;
+  type: string;
+  summary: string;
+  data: Record<string, string | number | boolean | null>;
+  prevHash: string;
+  hash: string;
+}
 export interface ParticipantAccount { id: string; phone: string; createdAt: string; }
 export interface OtpChallenge { id: string; phone: string; codeHash: string; expiresAt: string; attempts: number; consumedAt: string | null; createdAt: string; }
 export interface Invitation { id: string; tandaId: string; phone: string; codeHash: string; expiresAt: string; consumedAt: string | null; createdAt: string; }
@@ -203,6 +226,7 @@ export interface DbShape {
   loginAttempts: LoginAttempt[];
   duplicatePayments: DuplicatePayment[];
   payouts: Payout[];
+  auditLog: AuditEntry[];
   seeded: boolean;
 }
 

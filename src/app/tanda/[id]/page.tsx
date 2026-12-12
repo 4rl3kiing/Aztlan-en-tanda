@@ -10,6 +10,8 @@ interface ParticipantRow {
   paidInstallments: number; totalInstallments: number; overdueCount: number;
   nextPayment: { installmentNumber: number; amount: number; dueDate: string; catchUp: boolean } | null;
   refundOwed?: number; refundPaidAt?: string | null;
+  guarantee: "pendiente" | "depositada" | "usada" | null; termsAccepted: boolean; termsAcceptedAt?: string | null;
+  reliability?: { tandas: number; onTime: number; late: number; overdueNow: number; guaranteesUsed: number; pct: number | null; level: string };
 }
 interface TurnRow {
   turn: number; recipientName: string | null; recipientId: string | null; paidCount: number; memberCount: number;
@@ -18,7 +20,9 @@ interface TurnRow {
 }
 interface Detail {
   role: "admin" | "participant"; myParticipantId: string | null;
-  tanda: { id: string; groupName: string; organizerName: string; installments: number; installmentAmount: number; cadence: string; stock: number; startDate: string; status: string };
+  myTerms: { text: string; hash: string; acceptedAt: string | null } | null;
+  audit: { valid: boolean; head: string; entries: number };
+  tanda: { id: string; groupName: string; organizerName: string; installments: number; installmentAmount: number; cadence: string; stock: number; startDate: string; status: string; guaranteeEnabled: boolean };
   participants: ParticipantRow[];
   waitlist: { id: string; position: number; name?: string }[];
   turns: TurnRow[];
@@ -61,6 +65,11 @@ export default function TandaPage({ params }: { params: Promise<{ id: string }> 
     say(r.ok, r.ok ? r.data.message ?? "Listo." : r.data.error ?? "No se pudo dar de baja.");
     await load();
   }
+  async function coverWithGuarantee(p: ParticipantRow) {
+    const r = await api<{ covered: { installmentNumber: number; amount: number } }>(`/api/tandas/${id}/guarantee`, { method: "POST", body: { participantId: p.id } });
+    say(r.ok, r.ok ? `Se cubrió la cuota ${r.data.covered.installmentNumber} de ${p.name} con su garantía.` : r.data.error ?? "No se pudo usar la garantía.");
+    await load();
+  }
   async function refund(body: Record<string, string>) {
     const r = await api("/api/refunds", { method: "POST", body });
     say(r.ok, r.ok ? "Reembolso registrado como devuelto." : r.data.error ?? "No se pudo registrar.");
@@ -98,12 +107,17 @@ export default function TandaPage({ params }: { params: Promise<{ id: string }> 
           <Stat label="Integrantes" value={`${activeMembers.length}/${d.tanda.stock}`} sub={d.waitlist.length ? `${d.waitlist.length} en espera` : "lugares"} />
           <Stat label="Inicio" value={fmtDate(d.tanda.startDate, { day: "numeric", month: "short" })} sub={current ? `turno actual #${current.turn}` : "rotación completa"} />
         </div>
+        <div className="mt-3 flex flex-wrap gap-2 text-xs">
+          {d.tanda.guaranteeEnabled ? <span className="badge badge-ok">🛡️ Garantía de una cuota</span> : <span className="badge badge-muted">Sin garantía</span>}
+          <span className="badge badge-ok">🤝 Acuerdo firmado por cada integrante</span>
+          <span className={`badge ${d.audit.valid ? "badge-ok" : "badge-bad"}`}>{d.audit.valid ? "🔗 Bitácora íntegra" : "⚠️ Bitácora alterada"}</span>
+        </div>
       </section>
 
       {msg && <p role="status" className={`mt-5 ${msg.ok ? "alert-ok" : "alert-err"}`}>{msg.text}</p>}
       {active && <div ref={chargeRef} className="mt-5 scroll-mt-4"><QrCharge charge={active.charge} amount={active.amount} concept={active.concept} onPaid={() => { setActive(null); say(true, "Pago confirmado. La rotación ya está actualizada."); void load(); }} onClose={() => setActive(null)} /></div>}
 
-      {me && !active && <MyPlace d={d} me={me} pot={pot} busy={busy} onPay={(m) => void charge(me, m)} onAbandon={() => void abandon(me)} />}
+      {me && !active && <MyPlace d={d} me={me} pot={pot} busy={busy} onPay={(m) => void charge(me, m)} onAbandon={() => void abandon(me)} onAccepted={() => { say(true, "Acuerdo aceptado. Ya puedes pagar tus cuotas."); void load(); }} onError={(t) => say(false, t)} />}
 
       <section className="mt-8">
         <h2 className="text-xl font-bold">Rotación</h2>
@@ -116,7 +130,7 @@ export default function TandaPage({ params }: { params: Promise<{ id: string }> 
       <section className="mt-8">
         <h2 className="text-xl font-bold">Integrantes</h2>
         <ul className="mt-3 space-y-2">
-          {d.participants.map((p) => <MemberItem key={p.id} p={p} admin={admin} isMe={p.id === d.myParticipantId} busy={busy} onCharge={(m) => void charge(p, m)} onAbandon={() => void abandon(p)} onRefund={() => void refund({ participantId: p.id })} />)}
+          {d.participants.map((p) => <MemberItem key={p.id} p={p} admin={admin} isMe={p.id === d.myParticipantId} busy={busy} onCharge={(m) => void charge(p, m)} onAbandon={() => void abandon(p)} onRefund={() => void refund({ participantId: p.id })} onGuarantee={() => void coverWithGuarantee(p)} />)}
           {d.participants.length === 0 && <li className="card text-stone-500">Aún no hay integrantes. {admin ? "Invita a la primera persona abajo." : ""}</li>}
         </ul>
         {d.waitlist.length > 0 && (
@@ -125,6 +139,8 @@ export default function TandaPage({ params }: { params: Promise<{ id: string }> 
           </div>
         )}
       </section>
+
+      <AuditLog tandaId={id} summary={d.audit} />
 
       {admin && d.tanda.status !== "cerrada" && <AdminInvite tandaId={id} onAdded={(text) => { say(true, text); void load(); }} />}
 
@@ -146,11 +162,30 @@ function Stat({ label, value, sub }: { label: string; value: string; sub: string
   return <div className="rounded-xl border border-stone-200 bg-white px-3 py-2"><p className="text-xs text-stone-500">{label}</p><p className="text-lg font-bold">{value}</p><p className="text-xs text-stone-500">{sub}</p></div>;
 }
 
-function MyPlace({ d, me, pot, busy, onPay, onAbandon }: { d: Detail; me: ParticipantRow; pot: number; busy: boolean; onPay: (m: "qr" | "push") => void; onAbandon: () => void }) {
+function MyPlace({ d, me, pot, busy, onPay, onAbandon, onAccepted, onError }: { d: Detail; me: ParticipantRow; pot: number; busy: boolean; onPay: (m: "qr" | "push") => void; onAbandon: () => void; onAccepted: () => void; onError: (t: string) => void }) {
   const [confirm, setConfirm] = useState(false);
+  const [showTerms, setShowTerms] = useState(false);
+  const [agree, setAgree] = useState(false);
+  const terms = d.myTerms;
+  async function accept() {
+    const r = await api(`/api/tandas/${d.tanda.id}/accept`, { method: "POST", body: { hash: terms?.hash } });
+    if (r.ok) onAccepted(); else onError(r.data.error ?? "No se pudo registrar.");
+  }
+  if (terms && !terms.acceptedAt && me.status === "activo") {
+    return (
+      <section className="card mt-6 border-cempa-400">
+        <p className="eyebrow">Antes de empezar</p>
+        <h2 className="mt-1 text-xl font-bold">Acuerdo de la tanda</h2>
+        <p className="text-sm text-stone-600">Léelo y acéptalo con tu sesión verificada por SMS. Queda guardado con la fecha y una huella digital que nadie puede cambiar.</p>
+        <pre className="mt-3 whitespace-pre-wrap rounded-xl bg-stone-50 p-4 font-sans text-sm leading-relaxed text-stone-800">{terms.text}</pre>
+        <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1 h-4 w-4 accent-jade-700" checked={agree} onChange={(e) => setAgree(e.target.checked)} /> Leí el acuerdo y me comprometo a cumplirlo.</label>
+        <button disabled={!agree} onClick={() => void accept()} className="btn mt-3">Acepto el acuerdo</button>
+      </section>
+    );
+  }
   const myTurn = d.turns.find((t) => t.turn === me.turnOrder);
   const n = me.nextPayment;
-  const overdue = n && !n.catchUp && n.dueDate < todayIso();
+  const overdue = n && !n.catchUp && n.installmentNumber >= 1 && n.dueDate < todayIso();
   const pct = Math.round((me.paidInstallments / me.totalInstallments) * 100);
   return (
     <section className="card mt-6 border-jade-600">
@@ -163,9 +198,9 @@ function MyPlace({ d, me, pot, busy, onPay, onAbandon }: { d: Detail; me: Partic
         </div>
         <div className="rounded-xl bg-stone-50 p-4">
           {me.status === "completado" ? (<><p className="text-sm text-stone-600">Cuotas</p><p className="text-2xl font-bold text-jade-900">¡Completaste todo! 🎉</p></>) : n ? (<>
-            <p className="text-sm text-stone-600">{n.catchUp ? "Cuota de reposición (turno ya cerrado)" : `Cuota ${n.installmentNumber} de ${me.totalInstallments}`}</p>
+            <p className="text-sm text-stone-600">{n.installmentNumber === 0 ? "Garantía: se te devuelve al terminar" : n.catchUp ? "Cuota de reposición (turno ya cerrado)" : `Cuota ${n.installmentNumber} de ${me.totalInstallments}`}</p>
             <p className={`text-3xl font-bold ${overdue ? "text-red-700" : ""}`}>{money(n.amount)}</p>
-            <p className={`text-sm ${overdue ? "font-semibold text-red-700" : "text-stone-600"}`}>{n.catchUp ? "Págala cuanto antes" : `${overdue ? "Venció el" : "Vence el"} ${fmtDate(n.dueDate, { weekday: "long", day: "numeric", month: "long" })}`}</p>
+            <p className={`text-sm ${overdue ? "font-semibold text-red-700" : "text-stone-600"}`}>{n.installmentNumber === 0 ? "Requisito para recibir tu bolsa" : n.catchUp ? "Págala cuanto antes" : `${overdue ? "Venció el" : "Vence el"} ${fmtDate(n.dueDate, { weekday: "long", day: "numeric", month: "long" })}`}</p>
           </>) : <p className="font-semibold">Sin cuotas pendientes</p>}
         </div>
       </div>
@@ -174,6 +209,12 @@ function MyPlace({ d, me, pot, busy, onPay, onAbandon }: { d: Detail; me: Partic
         <div className="mt-4 flex flex-wrap gap-2">
           <button disabled={busy} onClick={() => onPay("push")} className="btn">Pagar desde mi banco (CoDi)</button>
           <button disabled={busy} onClick={() => onPay("qr")} className="btn-outline">Mostrar QR</button>
+        </div>
+      )}
+      {terms?.acceptedAt && (
+        <div className="mt-3 text-xs text-stone-500">
+          🤝 Aceptaste el acuerdo el {fmtDate(terms.acceptedAt, { day: "numeric", month: "long" })} · huella <span className="font-mono">{terms.hash.slice(0, 12)}</span> · <button className="underline" onClick={() => setShowTerms(!showTerms)}>{showTerms ? "ocultar" : "ver acuerdo"}</button>
+          {showTerms && <pre className="mt-2 whitespace-pre-wrap rounded-xl bg-stone-50 p-3 font-sans text-sm text-stone-700">{terms.text}</pre>}
         </div>
       )}
       {me.status === "activo" && !myTurn?.complete && (
@@ -231,7 +272,8 @@ function TurnItem({ t, admin, tandaId, onDone, onError }: { t: TurnRow; admin: b
   );
 }
 
-function MemberItem({ p, admin, isMe, busy, onCharge, onAbandon, onRefund }: { p: ParticipantRow; admin: boolean; isMe: boolean; busy: boolean; onCharge: (m: "qr" | "push") => void; onAbandon: () => void; onRefund: () => void }) {
+const LEVEL: Record<string, [string, string]> = { puntual: ["Puntual", "badge-ok"], regular: ["Regular", "badge-warn"], riesgo: ["Riesgo", "badge-bad"], nuevo: ["Sin historial", "badge-muted"] };
+function MemberItem({ p, admin, isMe, busy, onCharge, onAbandon, onRefund, onGuarantee }: { p: ParticipantRow; admin: boolean; isMe: boolean; busy: boolean; onCharge: (m: "qr" | "push") => void; onAbandon: () => void; onRefund: () => void; onGuarantee: () => void }) {
   const [confirm, setConfirm] = useState(false);
   const pct = Math.round((p.paidInstallments / p.totalInstallments) * 100);
   const gone = p.status === "abandonado";
@@ -242,12 +284,21 @@ function MemberItem({ p, admin, isMe, busy, onCharge, onAbandon, onRefund }: { p
           <span className="flex h-9 w-9 items-center justify-center rounded-full bg-jade-50 font-bold text-jade-800">{p.turnOrder}</span>
           <div>
             <p className="font-semibold">{p.name}{isMe && <span className="ml-1 text-sm font-normal text-stone-500">(tú)</span>}</p>
-            <p className="text-xs text-stone-500">{gone ? "Salió de la tanda" : p.status === "completado" ? "Completó sus cuotas" : p.nextPayment ? `Siguiente cuota: ${p.nextPayment.catchUp ? "reposición" : fmtDate(p.nextPayment.dueDate)}` : ""}</p>
+            <p className="text-xs text-stone-500">{gone ? "Salió de la tanda" : p.status === "completado" ? "Completó sus cuotas" : p.nextPayment ? (p.nextPayment.installmentNumber === 0 ? "Siguiente: garantía" : `Siguiente cuota: ${p.nextPayment.catchUp ? "reposición" : fmtDate(p.nextPayment.dueDate)}`) : ""}</p>
           </div>
         </div>
         {gone ? <span className="badge badge-muted">Salió</span> : p.status === "completado" ? <span className="badge badge-ok">Completo</span> : p.overdueCount > 0 ? <span className="badge badge-bad">{p.overdueCount} atrasada(s)</span> : <span className="badge badge-ok">Al corriente</span>}
       </div>
       {!gone && <div className="mt-3 flex items-center gap-3"><div className="h-2 flex-1 overflow-hidden rounded-full bg-stone-200"><div className="h-full bg-jade-600" style={{ width: `${pct}%` }} /></div><span className="text-xs text-stone-600">{p.paidInstallments}/{p.totalInstallments}</span></div>}
+      {admin && !gone && (
+        <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
+          {p.reliability && (() => { const [t, c] = LEVEL[p.reliability.level] ?? ["", "badge-muted"]; const r = p.reliability; return <span className={`badge ${c}`} title={`${r.onTime} a tiempo, ${r.late} tarde, ${r.overdueNow} atrasadas, en ${r.tandas} tanda(s)`}>{t}{r.pct !== null ? ` ${r.pct}%` : ""} · {r.onTime + r.late} pagos</span>; })()}
+          {p.guarantee === "depositada" && <span className="badge badge-ok">🛡️ Garantía depositada</span>}
+          {p.guarantee === "pendiente" && <span className="badge badge-warn">Garantía pendiente</span>}
+          {p.guarantee === "usada" && <span className="badge badge-bad">Garantía usada</span>}
+          {p.termsAccepted ? <span className="badge badge-ok">🤝 Acuerdo aceptado</span> : <span className="badge badge-warn">Acuerdo pendiente</span>}
+        </div>
+      )}
       {admin && p.refundOwed ? (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-cempa-100 px-3 py-2 text-sm text-cempa-700">
           <span>{p.refundPaidAt ? `Reembolso de ${money(p.refundOwed)} devuelto ✓` : `Hay que devolverle ${money(p.refundOwed)}`}</span>
@@ -258,6 +309,7 @@ function MemberItem({ p, admin, isMe, busy, onCharge, onAbandon, onRefund }: { p
         <div className="mt-3 flex flex-wrap gap-2">
           <button disabled={busy} className="btn btn-sm" onClick={() => onCharge("push")}>Cobrar a su celular</button>
           <button disabled={busy} className="btn-outline btn-sm" onClick={() => onCharge("qr")}>Cobrar con QR</button>
+          {p.overdueCount > 0 && p.guarantee === "depositada" && <button disabled={busy} className="btn-outline btn-sm border-cempa-500 text-cempa-700" onClick={onGuarantee}>Cubrir atraso con garantía</button>}
           {!confirm ? <button className="ml-auto text-sm text-stone-500 underline" onClick={() => setConfirm(true)}>Dar de baja</button> : (
             <span className="ml-auto flex items-center gap-2 text-sm"><button className="btn-danger" onClick={onAbandon}>Confirmar baja</button><button className="text-stone-500" onClick={() => setConfirm(false)}>No</button></span>
           )}
@@ -274,6 +326,12 @@ function AdminInvite({ tandaId, onAdded }: { tandaId: string; onAdded: (m: strin
   const [directPhone, setDirectPhone] = useState("");
   const [err, setErr] = useState("");
   const [copied, setCopied] = useState(false);
+  const [rep, setRep] = useState<{ phone: string; r: NonNullable<ParticipantRow["reliability"]> } | null>(null);
+  async function lookup(ph: string) {
+    if (ph.length !== 10) { setRep(null); return; }
+    const r = await api<{ reliability: NonNullable<ParticipantRow["reliability"]> }>(`/api/reputation?phone=${ph}`);
+    if (r.ok) setRep({ phone: ph, r: r.data.reliability });
+  }
   async function create(e: React.FormEvent) {
     e.preventDefault(); setErr(""); setCopied(false);
     const r = await api<{ invitationCode: string }>(`/api/tandas/${tandaId}/invite`, { method: "POST", body: { phone } });
@@ -295,8 +353,14 @@ function AdminInvite({ tandaId, onAdded }: { tandaId: string; onAdded: (m: strin
         <form onSubmit={create} className="space-y-3">
           <p className="text-sm font-semibold">Enviar invitación</p>
           <label className="label">Celular de la persona
-            <input className="input" inputMode="numeric" placeholder="5512345678" value={phone} onChange={(e) => { setPhone(e.target.value.replace(/\D/g, "").slice(0, 10)); setInvite(null); }} required />
+            <input className="input" inputMode="numeric" placeholder="5512345678" value={phone} onChange={(e) => { const v = e.target.value.replace(/\D/g, "").slice(0, 10); setPhone(v); setInvite(null); void lookup(v); }} required />
           </label>
+          {rep && rep.phone === phone && (
+            <p className={`rounded-xl px-3 py-2 text-xs ${rep.r.level === "riesgo" ? "bg-red-50 text-red-800" : rep.r.level === "nuevo" ? "bg-stone-100 text-stone-600" : "bg-jade-50 text-jade-900"}`}>
+              {rep.r.level === "nuevo" ? "Sin historial en tandas anteriores." : `Historial: ${rep.r.pct}% de cuotas a tiempo (${rep.r.onTime} de ${rep.r.onTime + rep.r.late + rep.r.overdueNow}) en ${rep.r.tandas} tanda(s)${rep.r.overdueNow ? `, ${rep.r.overdueNow} atrasada(s) hoy` : ""}${rep.r.guaranteesUsed ? `, ${rep.r.guaranteesUsed} garantía(s) usada(s)` : ""}.`}
+              {rep.r.level === "riesgo" && " Considera darle uno de los últimos turnos."}
+            </p>
+          )}
           <button disabled={phone.length !== 10} className="btn btn-sm w-full">Crear enlace de invitación</button>
           {invite && (
             <div className="rounded-xl bg-jade-50 p-3 text-sm">
@@ -317,6 +381,44 @@ function AdminInvite({ tandaId, onAdded }: { tandaId: string; onAdded: (m: strin
         </form>
       </div>
       {err && <p role="alert" className="alert-err mt-4 text-sm">{err}</p>}
+    </section>
+  );
+}
+
+type AuditRow = { seq: number; at: string; type: string; summary: string; hash: string };
+const AUDIT_ICON: Record<string, string> = { tanda_creada: "🌱", alta: "👋", acuerdo_aceptado: "🤝", garantia_depositada: "🛡️", pago: "💸", pago_doble: "⚠️", entrega: "🎁", baja: "🚪", promocion: "⬆️", reembolso: "↩️", garantia_usada: "🛡️", completado: "🏁", pago_tras_baja: "↩️" };
+function AuditLog({ tandaId, summary }: { tandaId: string; summary: Detail["audit"] }) {
+  const [open, setOpen] = useState(false);
+  const [rows, setRows] = useState<AuditRow[] | null>(null);
+  async function toggle() {
+    if (!open && !rows) { const r = await api<{ entries: AuditRow[] }>(`/api/tandas/${tandaId}/audit`); setRows(r.ok ? r.data.entries : []); }
+    setOpen(!open);
+  }
+  return (
+    <section className="card mt-8">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-xl font-bold">Bitácora verificable</h2>
+          <p className="text-sm text-stone-600">Cada alta, pago, entrega y baja queda encadenada con la anterior. Si alguien la altera, se nota.</p>
+        </div>
+        <span className={`badge ${summary.valid ? "badge-ok" : "badge-bad"}`}>{summary.valid ? `✓ Íntegra · ${summary.entries} registros` : "⚠️ La cadena no coincide"}</span>
+      </div>
+      <p className="mt-2 text-xs text-stone-500">Huella actual: <span className="font-mono">{summary.head}…</span></p>
+      <button className="btn-outline btn-sm mt-3" onClick={() => void toggle()}>{open ? "Ocultar registros" : "Ver registros"}</button>
+      {open && rows && (
+        <ol className="mt-3 max-h-96 space-y-2 overflow-y-auto pr-1 text-sm">
+          {rows.map((r) => (
+            <li key={r.seq} className="flex gap-3 rounded-xl bg-stone-50 px-3 py-2">
+              <span aria-hidden="true">{AUDIT_ICON[r.type] ?? "•"}</span>
+              <div className="min-w-0 flex-1">
+                <p className="text-stone-800">{r.summary}</p>
+                <p className="text-xs text-stone-500">#{r.seq} · {new Date(r.at).toLocaleString("es-MX", { dateStyle: "medium", timeStyle: "short" })} · <span className="font-mono">{r.hash.slice(0, 10)}</span></p>
+              </div>
+            </li>
+          ))}
+          {rows.length === 0 && <li className="text-stone-500">Sin registros todavía.</li>}
+        </ol>
+      )}
     </section>
   );
 }

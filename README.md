@@ -31,6 +31,7 @@ Que una tanda se pueda organizar y pagar por completo desde el celular, con la m
 3. **Administrar sin libreta:** que la organizadora vea en una sola pantalla quién va al corriente, quién está atrasado, a quién le toca recibir y qué bolsas ya se entregaron.
 4. **Resolver los imprevistos con reglas claras:** salidas, reemplazos desde la lista de espera, reembolsos y pagos dobles, calculados por la aplicación y no a mano.
 5. **Proteger a todos:** que cada integrante entre solo con su celular y vea únicamente lo suyo, y que ningún pago se cuente dos veces.
+6. **Asegurar el compromiso:** reducir el riesgo clásico de la tanda, que alguien reciba la bolsa y deje de pagar, con garantía, acuerdo firmado, historial de puntualidad y reglas de entrega.
 
 ## Alcance
 
@@ -43,8 +44,9 @@ Que una tanda se pueda organizar y pagar por completo desde el celular, con la m
 | Confirmación de pagos | Webhook de Pey con firma Standard Webhooks, y consulta directa a Pey como respaldo |
 | Integrantes | Acceso con celular y código SMS, invitaciones de un solo uso, lista de espera, salida con reembolso |
 | Organizadora | Panel de tandas, cobro a cada integrante, registro de entregas de la bolsa y de reembolsos |
+| Confianza y cumplimiento | Garantía de una cuota, acuerdo digital con huella SHA-256, historial de puntualidad entre tandas, entrega en orden y solo a quien va al corriente, bitácora encadenada |
 | Cobros del tianguis | Cobro único por QR o push, corte del día y aviso de pagos dobles |
-| Operación | PostgreSQL transaccional, configuración que no arranca si falta algo, 74 pruebas automáticas, modo demo sin dinero real |
+| Operación | PostgreSQL transaccional, configuración que no arranca si falta algo, 91 pruebas automáticas, modo demo sin dinero real |
 
 ### Fuera de alcance por ahora
 
@@ -53,10 +55,30 @@ Que una tanda se pueda organizar y pagar por completo desde el celular, con la m
 - Entrega de la bolsa por transferencia automática: hoy la organizadora la hace por su cuenta y la registra en la aplicación.
 - Sorteo del orden de turnos: el orden lo define el momento en que cada persona entra.
 - Montos variables, multas por atraso o intereses.
+- Validación de identidad oficial (INE) o buró de crédito: la puntualidad se mide solo dentro de Aztlan en Tanda.
 
 ### Estado
 
 El código está completo y probado en **modo demo** (cobros simulados con la misma regla de conciliación que los reales). La integración sigue la documentación oficial de Pey, pero **todavía no se ha probado con credenciales ni dinero reales**. Para producción falta provisionar PostgreSQL, la cuenta de Pey, el hosting HTTPS y un proveedor de SMS (ver [Pasar a producción](#pasar-a-producción)).
+
+## Confianza y cumplimiento
+
+El mayor riesgo de una tanda no es técnico: es que alguien **reciba la bolsa en los primeros turnos y luego deje de pagar**, o que alguien pague a una cuenta equivocada. Aztlan en Tanda lo ataca en cinco frentes:
+
+| Riesgo | Cómo lo reduce la aplicación |
+| --- | --- |
+| Alguien deja de pagar después de recibir | **Garantía de una cuota:** cada integrante la deposita antes del primer turno. Si se atrasa, la organizadora cubre la cuota con su garantía y la rotación no se detiene. Si cumple, se le devuelve al completar sus cuotas. |
+| "Yo nunca acepté eso" | **Acuerdo digital:** cada integrante lee y acepta el acuerdo exacto de su lugar (cuánto paga, cuándo recibe, qué pasa si se atrasa o sale). Se guarda la fecha y la huella SHA-256 del texto. Sin aceptarlo no puede pagar. |
+| Invitar a alguien poco cumplido | **Historial de puntualidad:** al escribir el celular de la persona, la organizadora ve qué porcentaje de sus cuotas pagó a tiempo en tandas anteriores, cuántas lleva atrasadas y si se le ha usado la garantía. Con riesgo alto, la app sugiere darle uno de los últimos turnos. |
+| Entregar la bolsa a quien no ha cumplido | **Reglas de entrega:** las bolsas se entregan en orden, solo cuando el turno está completo, a quien va al corriente y ya dejó su garantía. |
+| Registros alterados o discusiones | **Bitácora verificable:** cada alta, acuerdo, garantía, pago, entrega, baja y reembolso queda en un registro encadenado con SHA-256: cada entrada incluye la huella de la anterior. Si alguien modifica o borra una entrada, la cadena deja de coincidir y la pantalla lo marca. |
+| QR alterado o enviado por foto | **Verificación en el banco:** junto al QR, la pantalla dice qué debe mostrar la app bancaria antes de confirmar: beneficiario, monto, concepto y referencia. El QR se genera en el servidor con la API de Pey, nunca a partir de datos del navegador, y el webhook rechaza un pago con otro importe, referencia o concepto. Para pagar desde el celular se recomienda la solicitud CoDi directa, que no usa QR. |
+| Pagos duplicados | Un mismo pago nunca se aplica dos veces (idempotencia por `webhook-id` y `transactionId`), y un QR pagado dos veces queda como **pago por devolver**, no como cuota extra. |
+| Alguien se sale a la mitad | Quien entra desde la lista de espera hereda el turno y **repone las cuotas ya cerradas**; a quien sale se le calcula su reembolso, incluidos pagos que su banco confirme después. Quien ya recibió la bolsa no puede salir. |
+
+| Integrante: acuerdo y verificación del QR | Organizadora: puntualidad, garantías y bitácora |
+| --- | --- |
+| ![Acuerdo y verificación del QR](docs/confianza-movil.png) | ![Puntualidad, garantías y bitácora](docs/confianza-organizadora.png) |
 
 ## Funcionalidad
 
@@ -72,6 +94,9 @@ El código está completo y probado en **modo demo** (cobros simulados con la mi
 | Registrar la entrega de la bolsa | `/tanda/[id]` → Rotación | Cuando todos pagaron un turno: forma de entrega (transferencia, CoDi o efectivo) y referencia. |
 | Dar de baja | `/tanda/[id]` → Integrantes | Libera el lugar, promueve al primero de la lista de espera y calcula el reembolso de quien sale. Quien ya recibió su turno no puede salir. |
 | Reembolsos | `/tanda/[id]` y `/cobros` | Lista de lo que hay que devolver (salidas y pagos dobles) con el botón "Marcar devuelto". |
+| Cubrir un atraso con la garantía | `/tanda/[id]` → Integrantes | Usa la garantía del integrante para cubrir su cuota atrasada más antigua. Una sola vez por integrante. |
+| Ver la puntualidad | `/tanda/[id]` e invitación | Porcentaje de cuotas a tiempo, garantía y acuerdo de cada integrante; al invitar, el historial de ese celular. |
+| Bitácora | `/tanda/[id]` | Registro encadenado de todo lo que pasó en la tanda, con su estado de integridad. |
 
 ### Para cada integrante
 
@@ -80,7 +105,8 @@ El código está completo y probado en **modo demo** (cobros simulados con la mi
 | Entrar | `/entrar` | Celular y código de 6 dígitos por SMS. Sin contraseñas. El código dura 5 minutos y permite 5 intentos. |
 | Unirse a una tanda | Enlace de invitación (`/unirse/[id]`) | Confirma su celular, escribe su nombre y entra. Si ya no hay cupo, queda en lista de espera. |
 | Mis tandas | `/mis-tandas` | Cuánto y cuándo recibe, su próxima cuota y fecha límite, avance y atrasos. |
-| Pagar su cuota | `/tanda/[id]` → Tu lugar | "Pagar desde mi banco" (solicitud CoDi al celular) o "Mostrar QR". Las cuotas se pagan en orden. |
+| Aceptar el acuerdo | `/tanda/[id]` | Antes de su primer pago, lee y acepta el acuerdo de su lugar. Queda guardado con fecha y huella. |
+| Pagar su cuota | `/tanda/[id]` → Tu lugar | "Pagar desde mi banco" (solicitud CoDi al celular) o "Mostrar QR". Primero la garantía, después las cuotas en orden. La pantalla dice qué debe mostrar su banco antes de confirmar. |
 | Ver la tanda | `/tanda/[id]` | La rotación y el avance de todos, sin teléfonos ni datos de pago de los demás. |
 | Salir de la tanda | `/tanda/[id]` → Tu lugar | Se le devuelve lo que ya pagó y su lugar pasa a la lista de espera. |
 
@@ -95,7 +121,9 @@ El código está completo y probado en **modo demo** (cobros simulados con la mi
 ### Reglas que aplica la aplicación
 
 - **Fechas:** la fecha límite del turno *n* es el primer pago más (*n* − 1) semanas o quincenas. Una cuota pendiente después de esa fecha cuenta como atrasada.
-- **Turno completo:** cuando todos los integrantes activos pagaron la cuota de ese turno. Solo entonces se puede registrar la entrega.
+- **Turno completo:** cuando todos los integrantes activos pagaron (o cubrieron con garantía) la cuota de ese turno.
+- **Entrega de la bolsa:** en orden, con el turno completo, y solo si quien recibe va al corriente y ya dejó su garantía.
+- **Garantía:** se cobra antes que cualquier cuota, cubre un atraso una sola vez y se devuelve al completar las cuotas.
 - **Lista de espera:** si alguien sale, el primero en espera hereda su turno y **debe las cuotas de los turnos ya cerrados** (cuotas de reposición, que se cobran primero). Así nadie recibe la bolsa completa pagando menos que los demás.
 - **Reembolsos:** a quien sale se le registra lo que pagó, más cualquier cobro que su banco confirme después de salir.
 - **Pagos dobles:** si un QR se paga dos veces, o se paga tarde un cobro vencido que ya se había regenerado, el dinero queda como pago por devolver y nunca como una cuota extra.
@@ -118,8 +146,8 @@ npm run demo
 
 Abre http://localhost:3000. Cada arranque de `npm run demo` carga datos de ejemplo nuevos, con fechas relativas a ese día:
 
-- **Organizadora:** entra en `/login` con la contraseña `demo-organizador-2026`. Verás la *Tanda Familia Hernández* (8 personas, $500 por semana): turnos 1 y 2 entregados, turno 3 atrasado porque falta Beto y turno 4 en curso.
-- **Integrante:** entra en `/entrar` con el celular `5555556677` (Lupe), en otra ventana de incógnito. En modo demo el código SMS aparece en pantalla.
+- **Organizadora:** entra en `/login` con la contraseña `demo-organizador-2026`. Verás la *Tanda Familia Hernández* (8 personas, $500 por semana, con garantía): turnos 1 y 2 entregados y turno 3 atrasado porque falta Beto, que además trae historial de retrasos de una tanda anterior.
+- **Integrante:** entra en `/entrar` con el celular `5555556677` (Lupe), en otra ventana de incógnito. En modo demo el código SMS aparece en pantalla. Lupe todavía no acepta el acuerdo, así que es lo primero que verá.
 - Los pagos se confirman con **"Simular pago (demo)"**, que aplica la misma regla de conciliación que el webhook real.
 
 ## Cómo usa la API de Pey
@@ -139,7 +167,8 @@ Cada pago se aplica una sola vez (idempotencia por `webhook-id` y `transactionId
 - **Datos:** PostgreSQL transaccional (`DATABASE_URL`, `migrations/001_init.sql`) con restricciones únicas para teléfono por tanda, intentos de cobro y webhooks. Para la demo local, un archivo JSON con bloqueo.
 - **Cobros en tres fases:** se reserva el intento dentro de la transacción, se llama a Pey fuera del bloqueo y se confirma en otra transacción. Así no hay cargos duplicados ni bloqueos largos.
 - **Una sola regla de conciliación** (`src/lib/payments.ts`) para el webhook, la verificación contra Pey y el simulador de la demo.
-- **Reglas de la tanda** en `src/lib/db.ts`: fechas, atrasos, rotación, lista de espera, reembolsos, entregas y estado.
+- **Reglas de la tanda** en `src/lib/db.ts`: fechas, atrasos, rotación, lista de espera, reembolsos, entregas, acuerdo, puntualidad y estado.
+- **Bitácora** en `src/lib/audit.ts`: cadena SHA-256 escrita en la misma transacción que cada cambio.
 
 ```
 src/
@@ -156,7 +185,7 @@ scripts-*.mjs     demo local y pruebas de punta a punta
 - Webhook con firma Standard Webhooks, ventana de 5 minutos y verificación de cuenta, importe, referencia y concepto.
 - Cookies `__Host-`, CSP con nonce, origen verificado en cada cambio, límites de intentos y de tamaño de las peticiones.
 - Configuración fail-closed: en producción la aplicación no arranca sin HTTPS, PostgreSQL, credenciales de Pey y proxy de confianza.
-- Las respuestas nunca incluyen teléfonos completos ni referencias internas de pago.
+- Las respuestas nunca incluyen teléfonos completos ni referencias internas de pago; la bitácora tampoco guarda teléfonos.
 
 ## Pruebas
 
@@ -166,7 +195,7 @@ npm run build
 npm test
 ```
 
-74 verificaciones de punta a punta: cobros, idempotencia, pagos dobles, webhook con el formato exacto de la documentación de Pey (`datePaid` en segundos, `codiQrId`, prefijo `(dev)` del sandbox), código SMS, invitaciones, permisos entre integrantes, rotación, salida con reposición y reembolso, entregas y configuración fail-closed. Corren en GitHub Actions en cada cambio. El adaptador de PostgreSQL también se probó contra PostgreSQL 16.
+91 verificaciones de punta a punta: cobros, idempotencia, pagos dobles, webhook con el formato exacto de la documentación de Pey (`datePaid` en segundos, `codiQrId`, prefijo `(dev)` del sandbox), código SMS, invitaciones, acuerdo digital, garantía, reglas de entrega, bitácora (incluida una alterada a propósito, que se detecta), permisos entre integrantes, rotación, salida con reposición y reembolso, y configuración fail-closed. Corren en GitHub Actions en cada cambio. El adaptador de PostgreSQL también se probó contra PostgreSQL 16.
 
 ## Pasar a producción
 

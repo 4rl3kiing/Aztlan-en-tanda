@@ -16,7 +16,7 @@ export default function TandasPage() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [form, setForm] = useState({ organizerName: "", groupName: "", amountPerTurn: "500", members: "10", cadence: "semanal", startDate: todayIso() });
+  const [form, setForm] = useState({ organizerName: "", groupName: "", amountPerTurn: "500", members: "10", cadence: "semanal", startDate: todayIso(), guarantee: true });
 
   const load = () => void api<{ tandas: TandaRow[] }>("/api/tandas").then((r) => { if (r.status === 401) setDenied(true); else setTandas(r.data.tandas ?? []); });
   useEffect(load, []);
@@ -58,6 +58,10 @@ export default function TandasPage() {
           <label className="label">Número de integrantes (2 a 20)<input type="number" min={2} max={20} className="input" value={form.members} onChange={(e) => setForm({ ...form, members: e.target.value })} required /></label>
           <label className="label">Cada cuánto se paga<select className="input" value={form.cadence} onChange={(e) => setForm({ ...form, cadence: e.target.value })}><option value="semanal">Cada semana</option><option value="quincenal">Cada 15 días</option></select></label>
           <label className="label">Primer pago<input type="date" className="input" value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value })} required /></label>
+          <label className="flex items-start gap-3 rounded-xl border border-stone-200 px-4 py-3 text-sm sm:col-span-2">
+            <input type="checkbox" className="mt-1 h-4 w-4 accent-jade-700" checked={form.guarantee} onChange={(e) => setForm({ ...form, guarantee: e.target.checked })} />
+            <span><span className="font-semibold">Pedir garantía de una cuota</span> <span className="text-stone-600">(recomendado). Cada quien deja {money(Number(form.amountPerTurn) || 0)} antes del primer turno: si alguien se atrasa, cubre su cuota; si cumple, se le devuelve al terminar.</span></span>
+          </label>
           <p className="rounded-xl bg-jade-50 px-4 py-3 text-sm text-jade-900 sm:col-span-2">
             Cada turno, {form.members || "?"} personas pagan {money(Number(form.amountPerTurn) || 0)} y una recibe <strong>{money((Number(form.amountPerTurn) || 0) * (Number(form.members) || 0))}</strong>. La tanda dura {form.members || "?"} turnos, {cadenceLabel(form.cadence)}.
           </p>
