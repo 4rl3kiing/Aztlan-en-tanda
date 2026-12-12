@@ -23,11 +23,13 @@ interface AlertRow {
 interface TurnRow {
   turn: number; recipientName: string | null; recipientId: string | null; paidCount: number; memberCount: number;
   complete: boolean; isCurrent: boolean; dueDate: string; collected: number;
-  payout: { amount: number; method: string; reference: string; deliveredAt: string } | null;
+  payout: { id: string; amount: number; method: string; reference: string; deliveredAt: string } | null;
 }
 interface Detail {
   role: "admin" | "participant"; myParticipantId: string | null;
   myTerms: { text: string; hash: string; acceptedAt: string | null } | null;
+  receipts: Record<string, string>;
+  payments: { id: string; participantId: string; installmentNumber: number; amount: number; status: string; paidAt: string | null; coveredByGuarantee?: boolean }[];
   audit: { valid: boolean; head: string; entries: number };
   tanda: { id: string; groupName: string; organizerName: string; installments: number; installmentAmount: number; cadence: string; stock: number; startDate: string; status: string; guaranteeEnabled: boolean };
   participants: ParticipantRow[];
@@ -133,14 +135,14 @@ export default function TandaPage({ params }: { params: Promise<{ id: string }> 
         <h2 className="text-xl font-bold">Rotación</h2>
         <p className="text-sm text-stone-600">Cada turno, todos pagan su cuota y una persona recibe la bolsa.</p>
         <ol className="relative mt-4 space-y-3 border-l-2 border-stone-200 pl-6">
-          {d.turns.map((t) => <TurnItem key={t.turn} t={t} admin={admin} tandaId={id} onDone={(text) => { say(true, text); void load(); }} onError={(text) => say(false, text)} />)}
+          {d.turns.map((t) => <TurnItem key={t.turn} t={t} receiptFolio={t.payout ? d.receipts[t.payout.id] : undefined} admin={admin} tandaId={id} onDone={(text) => { say(true, text); void load(); }} onError={(text) => say(false, text)} />)}
         </ol>
       </section>
 
       <section className="mt-8">
         <h2 className="text-xl font-bold">Integrantes</h2>
         <ul className="mt-3 space-y-2">
-          {d.participants.map((p) => <MemberItem key={p.id} p={p} alert={(d.accountAlerts ?? []).some((a) => a.participantId === p.id && a.status === "pendiente")} admin={admin} isMe={p.id === d.myParticipantId} busy={busy} onCharge={(m) => void charge(p, m)} onAbandon={() => void abandon(p)} onRefund={() => void refund({ participantId: p.id })} onGuarantee={() => void coverWithGuarantee(p)} />)}
+          {d.participants.map((p) => <MemberItem key={p.id} p={p} receipts={admin ? d.payments.filter((x) => x.participantId === p.id && d.receipts[x.id]).map((x) => ({ n: x.installmentNumber, folio: d.receipts[x.id] })) : []} alert={(d.accountAlerts ?? []).some((a) => a.participantId === p.id && a.status === "pendiente")} admin={admin} isMe={p.id === d.myParticipantId} busy={busy} onCharge={(m) => void charge(p, m)} onAbandon={() => void abandon(p)} onRefund={() => void refund({ participantId: p.id })} onGuarantee={() => void coverWithGuarantee(p)} />)}
           {d.participants.length === 0 && <li className="card text-stone-500">Aún no hay integrantes. {admin ? "Invita a la primera persona abajo." : ""}</li>}
         </ul>
         {d.waitlist.length > 0 && (
@@ -221,6 +223,7 @@ function MyPlace({ d, me, pot, busy, onPay, onAbandon, onAccepted, onError }: { 
           <button disabled={busy} onClick={() => onPay("qr")} className="btn-outline">Mostrar QR</button>
         </div>
       )}
+      <MyReceipts d={d} participantId={me.id} />
       {terms?.acceptedAt && (
         <div className="mt-3 text-xs text-stone-500">
           🤝 Aceptaste el acuerdo el {fmtDate(terms.acceptedAt, { day: "numeric", month: "long" })} · huella <span className="font-mono">{terms.hash.slice(0, 12)}</span> · <button className="underline" onClick={() => setShowTerms(!showTerms)}>{showTerms ? "ocultar" : "ver acuerdo"}</button>
@@ -238,7 +241,7 @@ function MyPlace({ d, me, pot, busy, onPay, onAbandon, onAccepted, onError }: { 
   );
 }
 
-function TurnItem({ t, admin, tandaId, onDone, onError }: { t: TurnRow; admin: boolean; tandaId: string; onDone: (m: string) => void; onError: (m: string) => void }) {
+function TurnItem({ t, receiptFolio, admin, tandaId, onDone, onError }: { t: TurnRow; receiptFolio?: string; admin: boolean; tandaId: string; onDone: (m: string) => void; onError: (m: string) => void }) {
   const [open, setOpen] = useState(false);
   const [method, setMethod] = useState("transferencia");
   const [reference, setReference] = useState("");
@@ -268,7 +271,7 @@ function TurnItem({ t, admin, tandaId, onDone, onError }: { t: TurnRow; admin: b
       {!t.payout && (
         <div className="mt-3 flex items-center gap-3"><div className="h-2 flex-1 overflow-hidden rounded-full bg-stone-200"><div className={`h-full ${t.complete ? "bg-cempa-400" : "bg-jade-600"}`} style={{ width: `${pct}%` }} /></div><span className="text-xs text-stone-600">{t.paidCount}/{t.memberCount} pagaron · {money(t.collected)}</span></div>
       )}
-      {t.payout && <p className="mt-2 text-xs text-stone-500">Por {t.payout.method}{t.payout.reference ? ` · ref. ${t.payout.reference}` : ""} · {fmtDate(t.payout.deliveredAt)}</p>}
+      {t.payout && <p className="mt-2 text-xs text-stone-500">Por {t.payout.method}{t.payout.reference ? ` · ref. ${t.payout.reference}` : ""} · {fmtDate(t.payout.deliveredAt)}{receiptFolio && <> · <Link href={`/comprobante/${receiptFolio}`} className="font-semibold text-jade-700 underline">🧾 Comprobante de entrega</Link></>}</p>}
       {admin && t.complete && !t.payout && t.recipientId && (!open ? (
         <button className="btn btn-sm mt-3" onClick={() => setOpen(true)}>Registrar entrega de {money(t.collected)}</button>
       ) : (
@@ -283,7 +286,7 @@ function TurnItem({ t, admin, tandaId, onDone, onError }: { t: TurnRow; admin: b
 }
 
 const LEVEL: Record<string, [string, string]> = { puntual: ["Puntual", "badge-ok"], regular: ["Regular", "badge-warn"], riesgo: ["Riesgo", "badge-bad"], nuevo: ["Sin historial", "badge-muted"] };
-function MemberItem({ p, alert, admin, isMe, busy, onCharge, onAbandon, onRefund, onGuarantee }: { p: ParticipantRow; alert: boolean; admin: boolean; isMe: boolean; busy: boolean; onCharge: (m: "qr" | "push") => void; onAbandon: () => void; onRefund: () => void; onGuarantee: () => void }) {
+function MemberItem({ p, receipts, alert, admin, isMe, busy, onCharge, onAbandon, onRefund, onGuarantee }: { p: ParticipantRow; receipts: { n: number; folio: string }[]; alert: boolean; admin: boolean; isMe: boolean; busy: boolean; onCharge: (m: "qr" | "push") => void; onAbandon: () => void; onRefund: () => void; onGuarantee: () => void }) {
   const [confirm, setConfirm] = useState(false);
   const pct = Math.round((p.paidInstallments / p.totalInstallments) * 100);
   const gone = p.status === "abandonado";
@@ -300,6 +303,9 @@ function MemberItem({ p, alert, admin, isMe, busy, onCharge, onAbandon, onRefund
         {gone ? <span className="badge badge-muted">Salió</span> : p.status === "completado" ? <span className="badge badge-ok">Completo</span> : p.overdueCount > 0 ? <span className="badge badge-bad">{p.overdueCount} atrasada(s)</span> : <span className="badge badge-ok">Al corriente</span>}
       </div>
       {!gone && <div className="mt-3 flex items-center gap-3"><div className="h-2 flex-1 overflow-hidden rounded-full bg-stone-200"><div className="h-full bg-jade-600" style={{ width: `${pct}%` }} /></div><span className="text-xs text-stone-600">{p.paidInstallments}/{p.totalInstallments}</span></div>}
+      {admin && receipts.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-1 text-xs"><span className="text-stone-500">🧾 Comprobantes:</span>{receipts.sort((a, b) => a.n - b.n).map((r) => <Link key={r.folio} href={`/comprobante/${r.folio}`} className="rounded-md border border-stone-200 px-1.5 py-0.5 font-semibold text-jade-800 hover:bg-jade-50">{r.n === 0 ? "G" : `C${r.n}`}</Link>)}</div>
+      )}
       {admin && !gone && (
         <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
           {p.reliability && (() => { const [t, c] = LEVEL[p.reliability.level] ?? ["", "badge-muted"]; const r = p.reliability; return <span className={`badge ${c}`} title={`${r.onTime} a tiempo, ${r.late} tarde, ${r.overdueNow} atrasadas, en ${r.tandas} tanda(s)`}>{t}{r.pct !== null ? ` ${r.pct}%` : ""} · {r.onTime + r.late} pagos</span>; })()}
@@ -483,5 +489,26 @@ function AlertsPanel({ tandaId, alerts, onDone, onError }: { tandaId: string; al
       </ul>
       <p className="mt-3 text-xs text-red-800">Mientras una alerta esté pendiente, a esa persona no se le puede entregar la bolsa.</p>
     </section>
+  );
+}
+
+function MyReceipts({ d, participantId }: { d: Detail; participantId: string }) {
+  const [open, setOpen] = useState(false);
+  const mine = d.payments.filter((x) => x.participantId === participantId && d.receipts[x.id]).sort((a, b) => a.installmentNumber - b.installmentNumber);
+  if (!mine.length) return null;
+  return (
+    <div className="mt-3 text-sm">
+      <button className="font-semibold text-jade-700 underline" onClick={() => setOpen(!open)}>🧾 Mis comprobantes ({mine.length})</button>
+      {open && (
+        <ul className="mt-2 space-y-1">
+          {mine.map((x) => (
+            <li key={x.id}><Link href={`/comprobante/${d.receipts[x.id]}`} className="flex items-center justify-between rounded-lg bg-stone-50 px-3 py-2 hover:bg-jade-50">
+              <span>{x.installmentNumber === 0 ? "Garantía" : `Cuota ${x.installmentNumber}`}{x.coveredByGuarantee ? " (cubierta con garantía)" : ""}</span>
+              <span className="text-stone-600">{money(x.amount)} · {x.paidAt ? fmtDate(x.paidAt) : ""} →</span>
+            </Link></li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

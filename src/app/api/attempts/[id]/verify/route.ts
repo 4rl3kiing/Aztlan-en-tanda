@@ -28,7 +28,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       const current = db.chargeAttempts.find((a) => a.id === attempt.id)!;
       for (const t of paid.reverse()) {
         try {
-          applyPayment(db, { type: current.method === "qr" ? "codi.qr.payment_received" : "codi.pn.payment_received", transactionId: t.transactionId, codiQrId: current.qrId ?? undefined, attemptRef: current.id, amount: t.amount }, { checkAmount: true, checkRefs: false });
+          applyPayment(db, { type: current.method === "qr" ? "codi.qr.payment_received" : "codi.pn.payment_received", transactionId: t.transactionId, codiQrId: current.qrId ?? undefined, attemptRef: current.id, amount: t.amount, datePaid: t.datePaid, verifiedBy: "consulta" }, { checkAmount: true, checkRefs: false });
         } catch (e) { console.warn("aztlan verificación: pago no aplicado", e instanceof Error ? e.message : "error"); }
       }
       return attemptStatus(db, current);

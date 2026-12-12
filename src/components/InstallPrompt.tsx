@@ -57,7 +57,7 @@ export function InstallPrompt({ inline = false }: { inline?: boolean }) {
   if (installed || hidden || !platform) return null;
   return (
     <>
-      <div className="border-b border-jade-100 bg-jade-50">
+      <div className="border-b border-jade-100 bg-jade-50 print:hidden">
         <div className="mx-auto flex max-w-5xl items-center gap-3 px-5 py-2.5">
           <LogoMark size={36} />
           <div className="min-w-0 flex-1 text-sm">

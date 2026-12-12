@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getTandaDetail, isOverdue, turnStatuses, uid, updateTandaStatus, withDbLock } from "@/lib/db";
 import { appendAudit } from "@/lib/audit";
 import { pendingAlerts } from "@/lib/accounts";
+import { createReceipt } from "@/lib/receipts";
+import { isMockMode } from "@/lib/pey";
 import { requireAdmin } from "@/lib/auth";
 import { handle, readJson, requireRate, clientIp, strictInt, HttpError } from "@/lib/http";
 const METHODS = ["transferencia", "efectivo", "codi"] as const;
@@ -35,7 +37,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       if (detail.tanda.guaranteeEnabled && theirs.find((p) => p.installmentNumber === 0)?.status !== "pagado") throw new HttpError(409, `${recipient.name} todavía no deja su garantía: es requisito para recibir la bolsa.`);
       const entry = { id: uid("out"), tandaId: id, turn, participantId: status.recipientId, amount: status.collected, method: method as typeof METHODS[number], reference, deliveredAt: new Date().toISOString() };
       db.payouts.push(entry);
-      appendAudit(db, id, "entrega", `Bolsa del turno #${turn} entregada a ${recipient.name}: $${entry.amount} por ${entry.method}${reference ? ` (ref. ${reference})` : ""}`, { turno: turn, integrante: recipient.name, monto: entry.amount, metodo: entry.method, referencia: reference || null });
+      const audit = appendAudit(db, id, "entrega", `Bolsa del turno #${turn} entregada a ${recipient.name}: $${entry.amount} por ${entry.method}${reference ? ` (ref. ${reference})` : ""}`, { turno: turn, integrante: recipient.name, monto: entry.amount, metodo: entry.method, referencia: reference || null });
+      createReceipt(db, {
+        kind: "entrega", operationId: entry.id, tandaId: id, participantId: recipient.id, amount: entry.amount,
+        concept: `${detail.tanda.groupName} · bolsa del turno #${turn}`, payee: recipient.name, payer: `${detail.tanda.groupName} (organiza ${detail.tanda.organizerName})`,
+        paidAt: entry.deliveredAt, method: entry.method, numRef: null, transactionId: null, trackingKey: null, codiQrId: null, payerBank: null, payerLast4: null,
+        verifiedBy: "organizadora", mode: isMockMode() ? "demo" : "real", terms: null, audit: { seq: audit.seq, hash: audit.hash }, reference: reference || null,
+      });
       updateTandaStatus(db, detail.tanda);
       return entry;
     });

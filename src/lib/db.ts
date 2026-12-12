@@ -9,16 +9,17 @@ import { assertAppConfiguration, seedDemoEnabled } from "./config";
 import { readPostgresState, withPostgresState } from "./postgres";
 import { appendAudit } from "./audit";
 import { demoClabe, payerAccountFromClabe, recordPayerAccount } from "./accounts";
+import { createReceipt } from "./receipts";
 
 const DB_PATH = process.env.AZTLAN_DB_PATH ?? path.join(process.cwd(), "data", "db.json");
 export const uid = (prefix: string) => `${prefix}_${crypto.randomUUID()}`;
 export const randomNumRef = (): string => String(crypto.randomInt(1_000_000, 10_000_000));
 export function emptyDb(): DbShape {
-  return { vendors: [], sales: [], tandas: [], participants: [], payments: [], waitlist: [], processedWebhooks: [], chargeAttempts: [], participantAccounts: [], otpChallenges: [], invitations: [], revokedSessions: [], loginAttempts: [], duplicatePayments: [], payouts: [], auditLog: [], accountAlerts: [], ratings: [], seeded: false };
+  return { vendors: [], sales: [], tandas: [], participants: [], payments: [], waitlist: [], processedWebhooks: [], chargeAttempts: [], participantAccounts: [], otpChallenges: [], invitations: [], revokedSessions: [], loginAttempts: [], duplicatePayments: [], payouts: [], auditLog: [], accountAlerts: [], ratings: [], receipts: [], seeded: false };
 }
 export function normalizeDb(raw: Partial<DbShape>): DbShape {
   const db = { ...emptyDb(), ...raw } as DbShape;
-  const collections = ["vendors","sales","tandas","participants","payments","waitlist","processedWebhooks","chargeAttempts","participantAccounts","otpChallenges","invitations","revokedSessions","loginAttempts","duplicatePayments","payouts","auditLog","accountAlerts","ratings"] as const;
+  const collections = ["vendors","sales","tandas","participants","payments","waitlist","processedWebhooks","chargeAttempts","participantAccounts","otpChallenges","invitations","revokedSessions","loginAttempts","duplicatePayments","payouts","auditLog","accountAlerts","ratings","receipts"] as const;
   for (const k of collections) if (!Array.isArray(db[k])) throw new Error("La base local no cumple el esquema esperado. Recuperación manual desde respaldo requerida.");
   const now = Date.now();
   db.revokedSessions = db.revokedSessions.filter((s) => s.expiresAt > Math.floor(now/1000));
@@ -172,6 +173,26 @@ function seed(db: DbShape): DbShape {
   Object.assign(robertoG, { status: "pagado", paidAt: iso(0.3, 11), transactionId: "mock-pay-seed-roberto-g", chargeMethod: "qr" });
   appendAudit(db, abarrotes.tanda.id, "garantia_depositada", "Roberto Ramírez pagó su garantía de $1000 por CoDi", { integrante: "Roberto Ramírez", cuota: 0, monto: 1000, metodo: "qr" }, iso(0.3, 11));
   recordPayerAccount(db, abarrotes.tanda, roberto, robertoG, payerAccountFromClabe(demoClabe("5544445566"))!, iso(0.3, 11));
+
+  // Comprobantes de todo lo pagado y entregado en la demo, ligados a su registro de la bitácora.
+  const track = (seed: string) => `CODIDEMO${crypto.createHash("sha256").update(seed).digest("hex").replace(/\D/g, "").padEnd(10, "7").slice(0, 10)}`;
+  for (const sale of db.sales.filter((x) => x.status === "pagado" && x.paidAt)) {
+    const v = db.vendors.find((x) => x.id === sale.vendorId);
+    createReceipt(db, { kind: "cobro", operationId: sale.id, tandaId: null, participantId: null, amount: sale.amount, concept: sale.description, payee: v ? `${v.stallName} (${v.name})` : "Puesto", payer: null, paidAt: sale.paidAt!, method: "qr", numRef: sale.numRef, transactionId: sale.transactionId, trackingKey: track(sale.id), codiQrId: null, payerBank: null, payerLast4: null, verifiedBy: "demo", mode: "demo", terms: null, audit: null, reference: null }, sale.paidAt!);
+  }
+  for (const pay of db.payments.filter((x) => x.status === "pagado" && x.paidAt)) {
+    const part = db.participants.find((x) => x.id === pay.participantId)!;
+    const t = db.tandas.find((x) => x.id === pay.tandaId)!;
+    const entry = db.auditLog.find((e) => e.tandaId === t.id && (e.type === "pago" || e.type === "garantia_depositada") && e.data.integrante === part.name && e.data.cuota === pay.installmentNumber);
+    const label = pay.installmentNumber === 0 ? "garantía" : `cuota ${pay.installmentNumber} de ${t.installments}`;
+    createReceipt(db, { kind: "cuota", operationId: pay.id, tandaId: t.id, participantId: part.id, amount: pay.amount, concept: `${t.groupName} · ${label}`, payee: `${t.groupName} (organiza ${t.organizerName})`, payer: part.name, paidAt: pay.paidAt!, method: pay.chargeMethod ?? "qr", numRef: pay.numRef, transactionId: pay.transactionId, trackingKey: track(pay.id), codiQrId: null, payerBank: pay.payerAccount?.bank ?? null, payerLast4: pay.payerAccount?.last4 ?? null, verifiedBy: "demo", mode: "demo", terms: part.termsAcceptedAt && part.termsHash && part.termsAcceptedAt <= pay.paidAt! ? { hash: part.termsHash, acceptedAt: part.termsAcceptedAt } : null, audit: entry ? { seq: entry.seq, hash: entry.hash } : null, reference: null }, pay.paidAt!);
+  }
+  for (const out of db.payouts) {
+    const t = db.tandas.find((x) => x.id === out.tandaId)!;
+    const part = db.participants.find((x) => x.id === out.participantId)!;
+    const entry = db.auditLog.find((e) => e.tandaId === t.id && e.type === "entrega" && e.data.turno === out.turn);
+    createReceipt(db, { kind: "entrega", operationId: out.id, tandaId: t.id, participantId: part.id, amount: out.amount, concept: `${t.groupName} · bolsa del turno #${out.turn}`, payee: part.name, payer: `${t.groupName} (organiza ${t.organizerName})`, paidAt: out.deliveredAt, method: out.method, numRef: null, transactionId: null, trackingKey: null, codiQrId: null, payerBank: null, payerLast4: null, verifiedBy: "organizadora", mode: "demo", terms: null, audit: entry ? { seq: entry.seq, hash: entry.hash } : null, reference: out.reference }, out.deliveredAt);
+  }
   db.seeded = true;
   return db;
 }
@@ -457,7 +478,7 @@ export function turnStatuses(db: DbShape, tanda: Tanda): TurnStatus[] {
     result.push({
       dueDate: turnDueDate(tanda, turn),
       collected,
-      payout: payout ? { amount: payout.amount, method: payout.method, reference: payout.reference, deliveredAt: payout.deliveredAt } : null,
+      payout: payout ? { id: payout.id, amount: payout.amount, method: payout.method, reference: payout.reference, deliveredAt: payout.deliveredAt } : null,
       turn,
       recipientName: recipient?.name ?? null,
       recipientId: recipient?.id ?? null,

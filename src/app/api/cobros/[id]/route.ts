@@ -10,6 +10,6 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const db = await readDb();
     const sale = db.sales.find((s) => s.id === id);
     if (!sale) throw new HttpError(404, "Cobro no encontrado.");
-    return NextResponse.json({ sale: saleDto(sale), vendor: vendorDto(db.vendors.find((v) => v.id === sale.vendorId)) });
+    return NextResponse.json({ sale: { ...saleDto(sale), receiptFolio: db.receipts.find((r) => r.operationId === sale.id)?.folio ?? null }, vendor: vendorDto(db.vendors.find((v) => v.id === sale.vendorId)) });
   });
 }

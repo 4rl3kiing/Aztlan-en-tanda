@@ -14,6 +14,6 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     if (!sale) throw new HttpError(404, "Cobro no encontrado.");
     if (sale.status !== "pagado") throw new HttpError(409, "El cliente califica después de pagar.");
     const url = publicUrl(req, `/calificar/${sale.id}?t=${ratingToken(sale.id)}`);
-    return NextResponse.json({ url, qrImage: await qrFor(url), rated: db.ratings.some((r) => r.saleId === sale.id) });
+    return NextResponse.json({ url, qrImage: await qrFor(url), rated: db.ratings.some((r) => r.saleId === sale.id), receiptFolio: db.receipts.find((r) => r.operationId === sale.id)?.folio ?? null });
   });
 }

@@ -12,7 +12,7 @@ export function BottomNav() {
     ? [["/cobrar", "🧾", "Cobrar"], ["/tandas", "🔄", "Tandas"], ["/cobros", "📊", "Corte"]]
     : [["/mis-tandas", "🔄", "Mis tandas"]];
   return (
-    <nav aria-label="Navegación principal" className="fixed inset-x-0 bottom-0 z-40 border-t border-stone-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur sm:hidden">
+    <nav aria-label="Navegación principal" className="print:hidden fixed inset-x-0 bottom-0 z-40 border-t border-stone-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur sm:hidden">
       <ul className="flex">
         {items.map(([href, icon, label]) => {
           const active = path === href || (href !== "/cobrar" && path.startsWith(href.replace(/s$/, "")));

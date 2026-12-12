@@ -6,7 +6,7 @@ import { QrCharge, type ChargeView } from "@/components/QrCharge";
 import { RatingPrompt } from "@/components/RatingPrompt";
 import { api, money } from "@/lib/ui";
 
-interface SaleDetail { sale: { id: string; description: string; amount: number; status: string; paidAt: string | null; createdAt: string }; vendor: { name: string; stallName: string } | null }
+interface SaleDetail { sale: { id: string; description: string; amount: number; status: string; paidAt: string | null; createdAt: string; receiptFolio: string | null }; vendor: { name: string; stallName: string } | null }
 
 export default function CobroPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -45,7 +45,10 @@ export default function CobroPage({ params }: { params: Promise<{ id: string }> 
           <div className="animate-pop mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-jade-600 text-3xl text-white">✓</div>
           <p className="mt-3 text-xl font-bold text-jade-900">Pagado</p>
           {sale.paidAt && <p className="text-sm text-stone-600">{new Date(sale.paidAt).toLocaleString("es-MX", { dateStyle: "medium", timeStyle: "short" })}</p>}
-          <Link href="/cobros" className="btn mt-4">Nuevo cobro</Link>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            {sale.receiptFolio && <Link href={`/comprobante/${sale.receiptFolio}`} className="btn-outline">🧾 Comprobante</Link>}
+            <Link href="/cobros" className="btn">Nuevo cobro</Link>
+          </div>
         </div>
       ) : null}
       {sale.status === "pagado" ? (

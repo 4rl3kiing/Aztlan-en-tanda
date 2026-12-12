@@ -45,11 +45,12 @@ Que una tanda se pueda organizar y pagar por completo desde el celular, con la m
 | Integrantes | Acceso con celular y código SMS, invitaciones de un solo uso, lista de espera, salida con reembolso |
 | Organizadora | Panel de tandas, cobro a cada integrante, registro de entregas de la bolsa y de reembolsos |
 | Confianza y cumplimiento | Garantía de una cuota, acuerdo digital con huella SHA-256, historial de puntualidad entre tandas, entrega en orden y solo a quien va al corriente, bitácora encadenada |
+| Comprobantes | Comprobante automático de cada cobro, cuota, garantía y entrega de bolsa, con datos de Pey, evidencia y huella SHA-256; imprimible, PDF en el celular, compartible y verificable con enlace firmado; corte del día imprimible |
 | Calificaciones de tianguistas | Solo califica quien pagó por CoDi (enlace firmado por compra, una vez, 7 días); perfil público del puesto con estrellas, ventas cobradas y comentarios; QR del puesto para revisarlo antes de comprar |
 | Antifraude | Huella de la cuenta bancaria que paga (sin guardar la CLABE), alertas por cuenta de otra persona o cuenta ya usada con otro celular, autorización de la organizadora e historial ligado a la cuenta |
 | App instalable | Se instala desde el navegador del celular en Android y iPhone (PWA), con ícono, pantalla completa, barra inferior y accesos directos; sin tiendas de apps |
 | Cobros del tianguis | Modo tianguis con teclado grande (monto → QR en dos toques), cobro al celular, corte del día y aviso de pagos dobles |
-| Operación | PostgreSQL transaccional, configuración que no arranca si falta algo, 114 pruebas automáticas, modo demo sin dinero real (también desde el celular por un enlace HTTPS) |
+| Operación | PostgreSQL transaccional, configuración que no arranca si falta algo, 122 pruebas automáticas, modo demo sin dinero real (también desde el celular por un enlace HTTPS) |
 
 ### Fuera de alcance por ahora
 
@@ -98,7 +99,12 @@ El mayor riesgo de una tanda no es técnico: es que alguien **reciba la bolsa en
 | Pagos duplicados | Un mismo pago nunca se aplica dos veces (idempotencia por `webhook-id` y `transactionId`), y un QR pagado dos veces queda como **pago por devolver**, no como cuota extra. |
 | Se va con la bolsa y vuelve con otro chip o correo | **Huella de la cuenta bancaria:** el aviso de pago de Pey trae la cuenta desde la que se pagó. La app no guarda la CLABE: guarda una huella cifrada (HMAC-SHA256), el banco y los últimos 4 dígitos. Un celular o un correo se cambian por $100; la cuenta del banco no. Si una cuenta ya se usó con otro celular, la organizadora recibe una **alerta** con el historial de esa persona ("recibió la bolsa y dejó de pagar") y la puntualidad se combina entre ambos celulares. |
 | Paga con la cuenta de un familiar para esconderse | El primer pago fija la **cuenta registrada** de cada integrante. Si paga desde otra cuenta, la organizadora recibe una alerta y decide si la **autoriza** (con una nota, p. ej. "es la cuenta de su mamá") o la **rechaza**. Mientras haya una alerta pendiente, **no se le puede entregar la bolsa**. Todo queda en la bitácora. |
+| El cliente desconoce el pago o lo reclama en su banco | **Comprobante automático de cada cobro y cada entrega:** folio, monto, concepto, fecha y hora, clave de rastreo y transacción que manda Pey, QR CoDi, referencia, cuenta de origen (banco y terminación), cómo se confirmó (aviso firmado o consulta a Pey), el acuerdo que aceptó y su registro en la bitácora. Lleva una huella SHA-256 y un QR para verificarlo. Se guarda en el celular como PDF, se imprime o se comparte. En CoDi el propio cliente autoriza el pago en la app de su banco, y con la clave de rastreo se consulta el CEP oficial de Banxico. |
 | Alguien se sale a la mitad | Quien entra desde la lista de espera hereda el turno y **repone las cuotas ya cerradas**; a quien sale se le calcula su reembolso, incluidos pagos que su banco confirme después. Quien ya recibió la bolsa no puede salir. |
+
+> **Alcance de los comprobantes:** reúnen la evidencia de la operación para responder una aclaración o reclamación, pero no son un documento fiscal ni sustituyen el CEP de Banxico. Qué tanto pesan ante una reclamación depende del banco y de Pey; conviene confirmarlo con ellos o con un abogado.
+
+![Comprobante de cobro listo para imprimir o guardar como PDF](docs/comprobante.png)
 
 > **Por confirmar con Pey:** la documentación del webhook muestra `metadata.clabe` y `metadata.bankCode`, pero no dice explícitamente si corresponden a la cuenta que paga. La primera prueba real de $1 debe confirmarlo. Si Pey manda ceros (como en el sandbox) o no manda el dato, la app no genera huellas ni alertas, y todo lo demás sigue igual.
 
@@ -125,6 +131,7 @@ El mayor riesgo de una tanda no es técnico: es que alguien **reciba la bolsa en
 | Cubrir un atraso con la garantía | `/tanda/[id]` → Integrantes | Usa la garantía del integrante para cubrir su cuota atrasada más antigua. Una sola vez por integrante. |
 | Ver la puntualidad | `/tanda/[id]` e invitación | Porcentaje de cuotas a tiempo, garantía y acuerdo de cada integrante; al invitar, el historial de ese celular. |
 | Bitácora | `/tanda/[id]` | Registro encadenado de todo lo que pasó en la tanda, con su estado de integridad. |
+| Comprobantes de la tanda | `/tanda/[id]` | De cada cuota, garantía y entrega de bolsa (C1, C2… y "Comprobante de entrega"). |
 | Alertas antifraude | `/tanda/[id]` y `/tandas` | Cuenta de un familiar o cuenta ya usada con otro celular, con el historial ligado. Autorizar (con nota) o rechazar. |
 
 ### Para cada integrante
@@ -136,6 +143,7 @@ El mayor riesgo de una tanda no es técnico: es que alguien **reciba la bolsa en
 | Mis tandas | `/mis-tandas` | Cuánto y cuándo recibe, su próxima cuota y fecha límite, avance y atrasos. |
 | Aceptar el acuerdo | `/tanda/[id]` | Antes de su primer pago, lee y acepta el acuerdo de su lugar. Queda guardado con fecha y huella. |
 | Pagar su cuota | `/tanda/[id]` → Tu lugar | "Pagar desde mi banco" (solicitud CoDi al celular) o "Mostrar QR". Primero la garantía, después las cuotas en orden. La pantalla dice qué debe mostrar su banco antes de confirmar. |
+| Mis comprobantes | `/tanda/[id]` → Tu lugar | Comprobante de cada cuota que pagó, para guardar o imprimir. |
 | Ver la tanda | `/tanda/[id]` | La rotación y el avance de todos, sin teléfonos ni datos de pago de los demás. |
 | Salir de la tanda | `/tanda/[id]` → Tu lugar | Se le devuelve lo que ya pagó y su lugar pasa a la lista de espera. |
 
@@ -144,6 +152,8 @@ El mayor riesgo de una tanda no es técnico: es que alguien **reciba la bolsa en
 | Función | Dónde | Detalle |
 | --- | --- | --- |
 | Modo tianguis | `/cobrar` | Teclado grande: monto, tipo de venta con un toque y **Cobrar**. QR en pantalla o solicitud al celular del cliente; recuerda el puesto y muestra el total del día. |
+| Comprobante del cobro | Después de cobrar y en cada venta | Folio, datos de CoDi y Pey, evidencia y huella. "Guardar PDF o imprimir" y "Compartir". |
+| Imprimir corte del día | `/cobros` | El corte del día listo para imprimir o guardar como PDF. |
 | Pedir calificación | Después de cobrar | QR para que el cliente califique la compra; "Siguiente cliente" para seguir vendiendo. |
 | QR de mi puesto | `/cobrar` | El vendedor lo muestra para que los compradores revisen sus calificaciones antes de comprar. |
 | Calificar (comprador) | `/calificar/[venta]` | Sin cuenta: estrellas y comentario opcional; solo con el enlace de una compra pagada. |
@@ -222,6 +232,7 @@ Cada pago se aplica una sola vez (idempotencia por `webhook-id` y `transactionId
 - **Bitácora** en `src/lib/audit.ts`: cadena SHA-256 escrita en la misma transacción que cada cambio.
 - **Antifraude** en `src/lib/accounts.ts`: huella HMAC de la cuenta que paga, alertas y celulares ligados por cuenta.
 - **Calificaciones** en `src/lib/ratings.ts`: enlace firmado por venta pagada y resumen público del puesto.
+- **Comprobantes** en `src/lib/receipts.ts`: se crean en la misma transacción que el pago, con huella SHA-256 y enlace firmado.
 
 ```
 src/
@@ -248,7 +259,7 @@ npm run build
 npm test
 ```
 
-114 verificaciones de punta a punta: cobros, idempotencia, pagos dobles, webhook con el formato exacto de la documentación de Pey (`datePaid` en segundos, `codiQrId`, prefijo `(dev)` del sandbox), código SMS, invitaciones, acuerdo digital, garantía, reglas de entrega, bitácora (incluida una alterada a propósito, que se detecta), huella de cuenta y alertas antifraude (incluido un webhook real con la misma CLABE desde dos celulares), calificaciones verificadas (enlace firmado, una por compra, sin pagar no se califica), permisos entre integrantes, rotación, salida con reposición y reembolso, app instalable (manifest e íconos) y configuración fail-closed, incluido el modo de demo pública. Corren en GitHub Actions en cada cambio. El adaptador de PostgreSQL también se probó contra PostgreSQL 16.
+122 verificaciones de punta a punta: cobros, idempotencia, pagos dobles, webhook con el formato exacto de la documentación de Pey (`datePaid` en segundos, `codiQrId`, prefijo `(dev)` del sandbox), código SMS, invitaciones, acuerdo digital, garantía, reglas de entrega, bitácora (incluida una alterada a propósito, que se detecta), huella de cuenta y alertas antifraude (incluido un webhook real con la misma CLABE desde dos celulares), calificaciones verificadas (enlace firmado, una por compra, sin pagar no se califica), comprobantes (integridad, acceso, enlace firmado y clave de rastreo del aviso real de Pey), permisos entre integrantes, rotación, salida con reposición y reembolso, app instalable (manifest e íconos) y configuración fail-closed, incluido el modo de demo pública. Corren en GitHub Actions en cada cambio. El adaptador de PostgreSQL también se probó contra PostgreSQL 16.
 
 ## Pasar a producción
 

@@ -44,6 +44,8 @@ export async function POST(req: Request) {
       type: type as PaymentEventType, transactionId, codiQrId, attemptRef, amount: body.amount, numRef: body.numRef, concept: body.concept, webhookId,
       // Huella de la cuenta que paga (metadata.clabe): nunca se guarda la CLABE completa.
       payerAccount: payerAccountFromMetadata(meta),
+      trackingKey: typeof meta.trackingKey === "string" && meta.trackingKey.length <= 40 ? meta.trackingKey : null,
+      datePaid: body.datePaid ?? body.date_paid, verifiedBy: mock ? "demo" : "webhook",
     }, { checkAmount: !mock, checkRefs: !mock }));
     return NextResponse.json({ ok: true, ...result });
   });

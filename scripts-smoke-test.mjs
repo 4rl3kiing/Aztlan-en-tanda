@@ -70,6 +70,16 @@ try {
   check("Webhook mock autenticado confirma cobro", webhook.status === 200 && webhook.data.kind === "cobro");
   const paidStatus = await request("GET", `/api/attempts/${charge.data.charge?.attemptId}`, undefined, cookie);
   check("Estado del cobro cambia a pagado", paidStatus.data.status === "pagado" && paidStatus.data.operationPaid === true);
+  // Comprobante automático del cobro: folio, datos de Pey, bitácora y huella; acceso controlado.
+  const folio = paidStatus.data.receiptFolio;
+  const rec = await request("GET", `/api/comprobantes/${folio}`, undefined, cookie);
+  check("Cobro confirmado genera comprobante íntegro", /^AZT-\d{6}-[A-Z0-9]{6}$/.test(folio ?? "") && rec.status === 200 && rec.data.receipt?.amount === 150 && rec.data.receipt?.transactionId === txn && rec.data.integrity?.hashOk === true && rec.data.integrity?.auditOk === true);
+  const recAnon = await request("GET", `/api/comprobantes/${folio}`);
+  check("Sin sesión ni enlace firmado no se ve el comprobante", recAnon.status === 404);
+  const recShared = await fetch(rec.data.shareUrl.replace(/^https?:\/\/[^/]+/, BASE).replace("/comprobante/", "/api/comprobantes/"));
+  check("Con el enlace firmado cualquiera lo verifica", recShared.status === 200);
+  const recForged = await request("GET", `/api/comprobantes/${folio}?t=inventado`);
+  check("Enlace firmado falso se rechaza", recForged.status === 404);
   const duplicate = await request("POST", "/api/webhooks/pey", { type: "codi.qr.payment_received", transactionId: txn }, cookie);
   check("Webhook repetido es idempotente", duplicate.status === 200 && duplicate.data.duplicate === true);
   // Calificaciones verificadas: solo con el enlace firmado de una venta pagada, una vez.
@@ -178,6 +188,13 @@ try {
   check("Acepta el acuerdo exacto", okAccept.status === 200 && !!okAccept.data.acceptedAt);
   const payTerms = await request("POST", `/api/tandas/${tanda2.data.tanda.id}/pay`, { participantId: joinInvite.data.participant.id, method: "push" }, pCookie);
   check("Con el acuerdo aceptado ya puede pagar", payTerms.status === 200 && payTerms.data.charge?.verify?.numRef?.length > 0);
+  await request("POST", `/api/attempts/${payTerms.data.charge.attemptId}/simulate`, {}, pCookie);
+  const pDetail2 = await request("GET", `/api/tandas/${tanda2.data.tanda.id}`, undefined, pCookie);
+  const myFolio = pDetail2.data.receipts?.[payTerms.data.payment.id];
+  const myRec = await request("GET", `/api/comprobantes/${myFolio}`, undefined, pCookie);
+  check("El integrante ve el comprobante de su cuota con su acuerdo", !!myFolio && myRec.status === 200 && myRec.data.receipt?.payer === "Participante OTP" && !!myRec.data.receipt?.terms?.hash);
+  const otherRec = await request("GET", `/api/comprobantes/${folio}`, undefined, pCookie);
+  check("Un integrante no ve comprobantes ajenos", otherRec.status === 404);
   const audit2 = await request("GET", `/api/tandas/${tanda2.data.tanda.id}/audit`, undefined, pCookie);
   check("Bitácora íntegra con el acuerdo registrado", audit2.status === 200 && audit2.data.integrity?.valid === true && audit2.data.entries.some((e) => e.type === "acuerdo_aceptado") && !JSON.stringify(audit2.data).includes("5599998877"));
   const repu = await request("GET", "/api/reputation?phone=5599998877", undefined, cookie);
@@ -223,6 +240,10 @@ try {
   check("Tanda con cupo completo queda llena", list3.data.tandas?.find((t) => t.id === tanda3.data.tanda.id)?.status === "llena");
   const payout1 = await request("POST", `/api/tandas/${tanda3.data.tanda.id}/payouts`, { turn: 1, method: "transferencia", reference: "SPEI 1" }, cookie);
   check("Registra entrega de bolsa de turno completo", payout1.status === 201 && payout1.data.payout?.amount === 50);
+  const d3b = await request("GET", `/api/tandas/${tanda3.data.tanda.id}`, undefined, cookie);
+  const payoutFolio = d3b.data.receipts?.[d3b.data.turns?.[0]?.payout?.id];
+  const payoutRec = await request("GET", `/api/comprobantes/${payoutFolio}`, undefined, cookie);
+  check("La entrega de la bolsa genera comprobante con su referencia", payoutRec.status === 200 && payoutRec.data.receipt?.kind === "entrega" && payoutRec.data.receipt?.reference === "SPEI 1");
   const payoutAgain = await request("POST", `/api/tandas/${tanda3.data.tanda.id}/payouts`, { turn: 1, method: "efectivo", reference: "" }, cookie);
   check("No registra dos veces la misma entrega", payoutAgain.status === 409);
   const payoutOpen = await request("POST", `/api/tandas/${tanda3.data.tanda.id}/payouts`, { turn: 2, method: "efectivo", reference: "" }, cookie);

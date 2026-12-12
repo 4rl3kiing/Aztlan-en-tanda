@@ -13,7 +13,7 @@ export function AppHeader() {
     router.replace("/"); router.refresh();
   }
   return (
-    <header className="border-b border-stone-200 bg-white/80 backdrop-blur">
+    <header className="border-b border-stone-200 bg-white/80 backdrop-blur print:hidden">
       {me?.demo && (
         <div className="bg-cempa-100 px-4 py-1 text-center text-xs font-semibold text-cempa-700">
           MODO DEMO · cobros CoDi simulados, sin dinero real

@@ -3,6 +3,8 @@ import { isOverdue, updateTandaStatus, withDbLock } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
 import { appendAudit } from "@/lib/audit";
 import { completeIfDone } from "@/lib/payments";
+import { createReceipt } from "@/lib/receipts";
+import { isMockMode } from "@/lib/pey";
 import { handle, readJson, requireRate, clientIp, HttpError } from "@/lib/http";
 /** Cubrir con la garantía la cuota atrasada más antigua de un integrante, para
  * que el turno no se detenga. La garantía se consume y queda en su historial. */
@@ -27,7 +29,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       const now = new Date().toISOString();
       guarantee.guaranteeUsedAt = now;
       overdue.status = "pagado"; overdue.paidAt = now; overdue.coveredByGuarantee = true; overdue.activeAttemptId = null;
-      appendAudit(db, id, "garantia_usada", `Se usó la garantía de ${p.name} para cubrir su cuota ${overdue.installmentNumber} atrasada`, { integrante: p.name, cuota: overdue.installmentNumber, monto: overdue.amount });
+      const audit = appendAudit(db, id, "garantia_usada", `Se usó la garantía de ${p.name} para cubrir su cuota ${overdue.installmentNumber} atrasada`, { integrante: p.name, cuota: overdue.installmentNumber, monto: overdue.amount });
+      createReceipt(db, {
+        kind: "cuota", operationId: overdue.id, tandaId: id, participantId: p.id, amount: overdue.amount,
+        concept: `${tanda.groupName} · cuota ${overdue.installmentNumber} de ${tanda.installments} (cubierta con garantía)`, payee: `${tanda.groupName} (organiza ${tanda.organizerName})`, payer: p.name,
+        paidAt: now, method: "garantia", numRef: null, transactionId: guarantee.transactionId, trackingKey: null, codiQrId: null, payerBank: guarantee.payerAccount?.bank ?? null, payerLast4: guarantee.payerAccount?.last4 ?? null,
+        verifiedBy: "garantia", mode: isMockMode() ? "demo" : "real", terms: p.termsAcceptedAt && p.termsHash ? { hash: p.termsHash, acceptedAt: p.termsAcceptedAt } : null, audit: { seq: audit.seq, hash: audit.hash }, reference: null,
+      });
       completeIfDone(db, tanda, p);
       updateTandaStatus(db, tanda);
       return { installmentNumber: overdue.installmentNumber, amount: overdue.amount };

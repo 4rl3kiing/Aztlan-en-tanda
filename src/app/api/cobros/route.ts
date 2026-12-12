@@ -12,7 +12,7 @@ export async function GET(req: Request) {
     const db = await readDb();
     const sales = db.sales.filter((s) => mxDate(s.createdAt) === date)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .map((s) => saleDto(s, db.vendors.find((v) => v.id === s.vendorId) ?? null));
+      .map((s) => ({ ...saleDto(s, db.vendors.find((v) => v.id === s.vendorId) ?? null), receiptFolio: db.receipts.find((r) => r.operationId === s.id)?.folio ?? null }));
     const duplicateRefunds = db.duplicatePayments.filter((d) => d.kind === "cobro").map(refundDto);
     return NextResponse.json({ date, sales, conciliation: conciliationFor(db, date), duplicateRefunds });
   });

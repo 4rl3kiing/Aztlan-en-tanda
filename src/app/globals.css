@@ -50,3 +50,8 @@ body {
 
 @keyframes pop { 0% { transform: scale(.6); opacity: 0 } 70% { transform: scale(1.08) } 100% { transform: scale(1); opacity: 1 } }
 .animate-pop { animation: pop .45s ease-out both; }
+
+@media print {
+  body { background: #fff; }
+  @page { margin: 14mm; }
+}

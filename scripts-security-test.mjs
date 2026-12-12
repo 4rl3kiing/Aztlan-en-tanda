@@ -72,6 +72,10 @@ try{
   const withCookie=(c)=>fetch("http://127.0.0.1:3102/api/cobros",{headers:{Cookie:c}}).then(r=>r.status);
   check("Cookie con prefijo __Host- autoriza",await withCookie(`__Host-aztlan_session=${token}`)===200);
   check("Cookie sin prefijo se ignora en modo seguro",await withCookie(`aztlan_session=${token}`)===401);
+  const cobrosHoy=await fetch("http://127.0.0.1:3102/api/cobros",{headers:{Cookie:`__Host-aztlan_session=${token}`}}).then(r=>r.json());
+  const f2=cobrosHoy.sales?.find((x)=>x.id==="sal_2")?.receiptFolio;
+  const rec2=await fetch(`http://127.0.0.1:3102/api/comprobantes/${f2}`,{headers:{Cookie:`__Host-aztlan_session=${token}`}}).then(r=>r.json());
+  check("Comprobante con la clave de rastreo y fecha que manda Pey",rec2.receipt?.trackingKey==="0192191042" && rec2.receipt?.verifiedBy==="webhook" && rec2.receipt?.mode==="real" && rec2.receipt?.payerBank===null);
   const tbDetail=await fetch("http://127.0.0.1:3102/api/tandas/tnd_b",{headers:{Cookie:`__Host-aztlan_session=${token}`}}).then(r=>r.json());
   check("Misma cuenta con otro celular genera alerta de cuenta compartida",tbDetail.accountAlerts?.some((a)=>a.kind==="cuenta_compartida"&&a.participantName==="Roberto"&&a.linked?.[0]?.name==="Beto"));
   check("Se guarda solo banco y terminación de la cuenta",tbDetail.participants?.find((p)=>p.name==="Beto")?.account?.last4==="8901" && !JSON.stringify(tbDetail).includes(sharedClabe));

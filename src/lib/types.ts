@@ -206,6 +206,34 @@ export interface AuditEntry {
   prevHash: string;
   hash: string;
 }
+/** Comprobante de un cobro o de una entrega de bolsa: los datos que confirmó
+ * Pey más la evidencia de la app (acuerdo, bitácora), con huella SHA-256. */
+export interface Receipt {
+  folio: string;
+  kind: "cobro" | "cuota" | "entrega";
+  operationId: string;
+  tandaId: string | null;
+  participantId: string | null;
+  createdAt: string;
+  amount: number;
+  concept: string;
+  payee: string;
+  payer: string | null;
+  paidAt: string;
+  method: "qr" | "push" | "garantia" | "transferencia" | "efectivo" | "codi" | null;
+  numRef: string | null;
+  transactionId: string | null;
+  trackingKey: string | null;
+  codiQrId: string | null;
+  payerBank: string | null;
+  payerLast4: string | null;
+  verifiedBy: "webhook" | "consulta" | "demo" | "organizadora" | "garantia";
+  mode: "real" | "demo";
+  terms: { hash: string; acceptedAt: string } | null;
+  audit: { seq: number; hash: string } | null;
+  reference: string | null;
+  hash: string;
+}
 /** Calificación de un puesto: solo de una venta pagada por CoDi, una por venta. */
 export interface Rating {
   id: string;
@@ -241,7 +269,7 @@ export interface TurnStatus {
   isCurrent: boolean; // primer turno incompleto
   dueDate: string; // YYYY-MM-DD: fecha límite de las cuotas de este turno
   collected: number; // pesos pagados de verdad para este turno por los activos
-  payout: { amount: number; method: string; reference: string; deliveredAt: string } | null;
+  payout: { id: string; amount: number; method: string; reference: string; deliveredAt: string } | null;
 }
 
 export interface DbShape {
@@ -264,6 +292,7 @@ export interface DbShape {
   auditLog: AuditEntry[];
   accountAlerts: AccountAlert[];
   ratings: Rating[];
+  receipts: Receipt[];
   seeded: boolean;
 }
 

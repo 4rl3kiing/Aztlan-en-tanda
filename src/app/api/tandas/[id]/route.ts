@@ -37,10 +37,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       account: { bank: a.account.bank, last4: a.account.last4 }, registered: (() => { const reg = detail.participants.find((p) => p.id === a.participantId)?.account; return reg ? { bank: reg.bank, last4: reg.last4 } : null; })(),
       linked: a.linked, createdAt: a.createdAt, status: a.status, note: a.note,
     })).sort((x, y) => (x.status === "pendiente" ? -1 : 1) - (y.status === "pendiente" ? -1 : 1)) : undefined;
+    // Folios de comprobantes: la organizadora ve todos; el integrante, los suyos.
+    const receipts = Object.fromEntries(db.receipts.filter((r) => r.tandaId === id && (isAdmin || r.participantId === mine?.id)).map((r) => [r.operationId, r.folio]));
     const integrity = verifyAudit(db);
     const myTerms = mine ? { text: termsText(tanda, mine.turnOrder), hash: termsHashFor(tanda, mine.turnOrder), acceptedAt: mine.termsAcceptedAt ?? null } : null;
     return NextResponse.json({
-      role: auth.actor.role, myParticipantId: mine?.id ?? null, myTerms,
+      role: auth.actor.role, myParticipantId: mine?.id ?? null, myTerms, receipts,
       audit: { valid: integrity.valid, head: integrity.head.slice(0, 16), entries: db.auditLog.filter((e) => e.tandaId === id).length },
       tanda: tandaDto(tanda), vendor: vendorDto(detail.vendor), participants, payments: detail.payments.map(paymentDto), waitlist, turns: detail.turns,
       ...(duplicateRefunds ? { duplicateRefunds } : {}),

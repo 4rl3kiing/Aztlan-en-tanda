@@ -20,7 +20,7 @@ async function ensureSchema(client: PoolClient): Promise<void> {
   await schemaReady;
 }
 function emptyState(): DbShape {
-  return { vendors: [], sales: [], tandas: [], participants: [], payments: [], waitlist: [], processedWebhooks: [], chargeAttempts: [], participantAccounts: [], otpChallenges: [], invitations: [], revokedSessions: [], loginAttempts: [], duplicatePayments: [], payouts: [], auditLog: [], accountAlerts: [], ratings: [], seeded: false };
+  return { vendors: [], sales: [], tandas: [], participants: [], payments: [], waitlist: [], processedWebhooks: [], chargeAttempts: [], participantAccounts: [], otpChallenges: [], invitations: [], revokedSessions: [], loginAttempts: [], duplicatePayments: [], payouts: [], auditLog: [], accountAlerts: [], ratings: [], receipts: [], seeded: false };
 }
 type Rows = { webhooks: Map<string, string | null>; attempts: Map<string, string>; phones: Map<string, string> };
 /** Filas que deben existir en las tablas de restricciones para un estado dado. */

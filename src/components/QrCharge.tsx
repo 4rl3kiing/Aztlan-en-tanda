@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, money } from "@/lib/ui";
 
 export type ChargeView = { attemptId: string; qr: string; qrImage: string | null; mode: "mock" | "real"; method: "qr" | "push"; expiresAt: string; verify?: { concept: string; numRef: string; amount: number; beneficiary: string | null } };
-type Status = { status: string; operationPaid: boolean };
+type Status = { status: string; operationPaid: boolean; receiptFolio?: string | null };
 
 /** Muestra el cobro CoDi (QR o push), consulta su estado cada 3 s y cambia
  * solo a "¡Pagado!" cuando llega el webhook. En modo demo ofrece simular el
@@ -40,7 +40,7 @@ export function QrCharge({ charge, amount, concept, onPaid, onClose, allowOtherA
         <div className="animate-pop flex h-20 w-20 items-center justify-center rounded-full bg-jade-600 text-4xl text-white">✓</div>
         <p className="mt-4 text-2xl font-bold text-jade-900">¡Pago recibido!</p>
         <p className="mt-1 text-stone-600">{money(amount)} · {concept}</p>
-        <p className="mt-1 text-xs text-stone-500">Confirmado por Pey vía CoDi</p>
+        <p className="mt-1 text-xs text-stone-500">Confirmado por Pey vía CoDi{status.receiptFolio ? ` · comprobante ${status.receiptFolio}` : ""}</p>
       </div>
     );
   }

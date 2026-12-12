@@ -14,5 +14,6 @@ export function findAccessibleAttempt(db: DbShape, actor: Actor, attemptId: stri
 export function attemptStatus(db: DbShape, attempt: ChargeAttempt) {
   const op = attempt.kind === "cobro" ? db.sales.find((s) => s.id === attempt.operationId) : db.payments.find((p) => p.id === attempt.operationId);
   const expired = (attempt.status === "reservado" || attempt.status === "pendiente") && new Date(attempt.expiresAt).getTime() <= Date.now();
-  return { attemptId: attempt.id, status: expired ? "expirado" : attempt.status, operationPaid: op?.status === "pagado", expiresAt: attempt.expiresAt };
+  const receipt = op?.status === "pagado" ? db.receipts.find((r) => r.operationId === attempt.operationId && r.kind !== "entrega") : undefined;
+  return { attemptId: attempt.id, status: expired ? "expirado" : attempt.status, operationPaid: op?.status === "pagado", expiresAt: attempt.expiresAt, receiptFolio: receipt?.folio ?? null };
 }

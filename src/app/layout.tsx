@@ -32,7 +32,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <InstallPrompt />
         <div className="flex-1 pb-20 sm:pb-0">{children}</div>
         <BottomNav />
-        <footer className="border-t border-stone-200 px-5 py-6 pb-24 text-center text-xs text-stone-500 sm:pb-6">
+        <footer className="print:hidden border-t border-stone-200 px-5 py-6 pb-24 text-center text-xs text-stone-500 sm:pb-6">
           Aztlan en Tanda · Hackatón México 2026 · Cobros con CoDi a través de Pey
         </footer>
       </body>
