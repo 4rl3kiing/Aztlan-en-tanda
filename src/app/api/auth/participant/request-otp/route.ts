@@ -1,0 +1,28 @@
+import crypto from "node:crypto";
+import { NextResponse } from "next/server";
+import { hashSecretCode, isSameOrigin } from "@/lib/auth";
+import { uid, withDbLock } from "@/lib/db";
+import { handle, readJson, requireRate, clientIp, HttpError } from "@/lib/http";
+import { deliverOtp, otpDeliveryConfigured } from "@/lib/otp-delivery";
+export async function POST(req: Request) {
+  return handle(async () => {
+    if (!isSameOrigin(req)) return NextResponse.json({ error: "Origen no permitido." }, { status: 403 });
+    const body = await readJson(req, 4096);
+    const phone = String(body.phone ?? "").replace(/\D/g, "");
+    if (!/^\d{10}$/.test(phone)) throw new HttpError(400, "Se requiere un teléfono de 10 dígitos.");
+    requireRate(`otp-ip:${clientIp(req)}`, 10, 600_000);
+    requireRate(`otp-phone:${phone}`, 3, 600_000);
+    if (!otpDeliveryConfigured()) return NextResponse.json({ error: "La entrega de códigos no está configurada." }, { status: 503 });
+    const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
+    await withDbLock((db) => {
+      db.otpChallenges = db.otpChallenges.filter((c) => c.phone !== phone);
+      db.otpChallenges.push({ id: uid("otp"), phone, codeHash: hashSecretCode(`otp:${phone}`, code), expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(), attempts: 0, consumedAt: null, createdAt: new Date().toISOString() });
+    });
+    await deliverOtp(phone, code);
+    // Respuesta genérica: no confirma registro. El código solo se muestra en
+    // pantalla con entrega "demo", que la configuración permite únicamente en
+    // modo mock con APP_URL local (sin dinero real ni usuarios reales).
+    const demo = process.env.AZTLAN_OTP_DELIVERY === "demo";
+    return NextResponse.json({ ok: true, message: "Si el teléfono puede recibir códigos, se envió uno.", ...(demo ? { demoCode: code } : {}) });
+  });
+}

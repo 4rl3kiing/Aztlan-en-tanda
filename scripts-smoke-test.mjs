@@ -1,0 +1,207 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+const PORT = 3100;
+const BASE = `http://127.0.0.1:${PORT}`;
+const PASSWORD = "Test-only-Admin-Password-2026!";
+const SECRET = "test-only-session-secret-with-more-than-32-bytes";
+const temp = await mkdtemp(path.join(os.tmpdir(), "aztlan-tanda-"));
+let failures = 0;
+let server;
+let serverOut = "";
+
+function check(label, condition, extra = "") {
+  console.log(`${condition ? "PASS" : "FAIL"} ${label} ${extra}`);
+  if (!condition) failures++;
+}
+
+async function request(method, route, body, cookie = "") {
+  const headers = { "Content-Type": "application/json", Origin: BASE };
+  if (cookie) headers.Cookie = cookie;
+  const response = await fetch(BASE + route, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const data = await response.json().catch(() => ({}));
+  return { response, status: response.status, data };
+}
+
+try {
+  server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "-H", "127.0.0.1", "-p", String(PORT)], {
+    cwd: process.cwd(),
+    env: { ...process.env, NODE_ENV: "development", PEY_MOCK: "1", APP_URL: BASE, AZTLAN_OTP_DELIVERY: "demo", AZTLAN_CHARGE_EXPIRATION_SECONDS: "2", AZTLAN_ADMIN_PASSWORD: PASSWORD, AZTLAN_SESSION_SECRET: SECRET, AZTLAN_DB_PATH: path.join(temp, "db.json"), PORT: String(PORT) },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  server.stdout.on("data", (d) => { serverOut += d.toString(); });
+  let ready = false;
+  for (let i = 0; i < 90; i++) {
+    if (server.exitCode !== null) throw new Error("Next dev server terminó antes de iniciar.");
+    try { const response = await fetch(BASE + "/login"); if (response.ok) { ready = true; break; } } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  if (!ready) throw new Error("Next dev server no respondió a tiempo.");
+
+  const anonymous = await request("GET", "/api/cobros");
+  check("API rechaza solicitudes anónimas", anonymous.status === 401);
+  const unauthWebhook = await request("POST", "/api/webhooks/pey", { type: "codi.qr.payment_received", transactionId: "fake" });
+  check("Webhook mock requiere sesión administrativa", unauthWebhook.status === 401);
+
+  const login = await request("POST", "/api/auth/login", { password: PASSWORD });
+  const cookie = login.response.headers.get("set-cookie")?.split(";")[0] ?? "";
+  check("Login emite cookie de sesión HttpOnly", login.status === 200 && cookie.includes("aztlan_session="));
+  const wrongLogin = await request("POST", "/api/auth/login", { password: "incorrecta" });
+  check("Credenciales incorrectas rechazadas", wrongLogin.status === 401);
+
+  const initial = await request("GET", "/api/cobros", undefined, cookie);
+  check("GET cobros autenticado", initial.status === 200 && !("allSales" in initial.data));
+  const sale = await request("POST", "/api/cobros", { vendorName: "Test", stallName: "Puesto Test", description: "Venta de prueba", amount: 150 }, cookie);
+  check("Crea cobro con datos válidos", sale.status === 201);
+  const saleId = sale.data.sale?.id;
+  const charge = await request("POST", `/api/cobros/${saleId}/pay`, { method: "qr" }, cookie);
+  check("Genera cobro mock", charge.status === 200 && charge.data.charge?.mode === "mock");
+  check("QR CoDi trae imagen", typeof charge.data.charge?.qrImage === "string" && charge.data.charge.qrImage.startsWith("data:image/png;base64,"));
+  const qrId = (await request("GET", `/api/attempts/${charge.data.charge?.attemptId}`, undefined, cookie));
+  check("Estado del cobro pendiente", qrId.status === 200 && qrId.data.status === "pendiente" && qrId.data.operationPaid === false);
+  const txn = "mock-pay-fijo-1";
+  const webhook = await request("POST", "/api/webhooks/pey", { type: "codi.qr.payment_received", transactionId: txn, metadata: { externalMetadata: { aztlanAttemptId: charge.data.charge?.attemptId } } }, cookie);
+  check("Webhook mock autenticado confirma cobro", webhook.status === 200 && webhook.data.kind === "cobro");
+  const paidStatus = await request("GET", `/api/attempts/${charge.data.charge?.attemptId}`, undefined, cookie);
+  check("Estado del cobro cambia a pagado", paidStatus.data.status === "pagado" && paidStatus.data.operationPaid === true);
+  const duplicate = await request("POST", "/api/webhooks/pey", { type: "codi.qr.payment_received", transactionId: txn }, cookie);
+  check("Webhook repetido es idempotente", duplicate.status === 200 && duplicate.data.duplicate === true);
+  const payAgain = await request("POST", `/api/cobros/${saleId}/pay`, { method: "qr" }, cookie);
+  check("No crea segundo cobro", payAgain.status === 409);
+
+  const invalidTanda = await request("POST", "/api/tandas", { organizerName: "Test", groupName: "Invalid", amountPerTurn: 100.5, members: 3, cadence: "semanal", startDate: "2026-02-31" }, cookie);
+  check("Rechaza importes fraccionarios y fechas imposibles", invalidTanda.status === 400);
+  const tanda = await request("POST", "/api/tandas", { organizerName: "Test", groupName: "Tanda Test", amountPerTurn: 500, members: 3, cadence: "semanal", startDate: "2027-01-15" }, cookie);
+  check("Crea tanda válida", tanda.status === 201);
+  const tandaId = tanda.data.tanda?.id;
+  const member = await request("POST", `/api/tandas/${tandaId}/join`, { name: "Persona Uno", phone: "5512345678" }, cookie);
+  check("Incorpora participante", member.status === 201 && member.data.status === "joined");
+  const duplicatePhone = await request("POST", `/api/tandas/${tandaId}/join`, { name: "Persona Duplicada", phone: "5512345678" }, cookie);
+  check("Rechaza teléfono duplicado en la tanda", duplicatePhone.status === 409);
+  const detail = await request("GET", `/api/tandas/${tandaId}`, undefined, cookie);
+  check("Detalle no expone teléfonos", detail.status === 200 && !JSON.stringify(detail.data).includes("5512345678"));
+  const payment = await request("POST", `/api/tandas/${tandaId}/pay`, { participantId: member.data.participant?.id, method: "qr" }, cookie);
+  check("Genera pago de turno mock", payment.status === 200);
+  const payWebhook = await request("POST", `/api/attempts/${payment.data.charge?.attemptId}/simulate`, {}, cookie);
+  check("Confirma pago de tanda", payWebhook.status === 200 && payWebhook.data.kind === "tanda");
+
+  const other = await request("POST", "/api/tandas", { organizerName: "Test", groupName: "Otra Tanda", amountPerTurn: 200, members: 2, cadence: "quincenal", startDate: "2027-01-15" }, cookie);
+  const foreignAbandon = await request("POST", `/api/tandas/${other.data.tanda?.id}/abandon`, { participantId: member.data.participant?.id }, cookie);
+  check("No permite abandonar integrante de otra tanda", foreignAbandon.status === 404);
+
+  // N8: sin semilla por defecto
+  check("Sin datos semilla por defecto", initial.data.sales.length === 0);
+  // AT-10 residual: fecha inexistente en cobros
+  const badDate = await request("GET", "/api/cobros?date=2026-02-31", undefined, cookie);
+  check("Rechaza fecha inexistente en cobros", badDate.status === 400);
+  // N6/AT-16: cuerpo demasiado grande
+  const big = await fetch(BASE + "/api/cobros", { method: "POST", headers: { "Content-Type": "application/json", Origin: BASE, Cookie: cookie }, body: JSON.stringify({ vendorName: "x".repeat(20000) }) });
+  check("Rechaza cuerpo demasiado grande", big.status === 413);
+  // N4: cargo vencido se puede regenerar y el pago tardío concilia
+  const sale2 = await request("POST", "/api/cobros", { vendorName: "Test", stallName: "Puesto Test", description: "Venta expira", amount: 99 }, cookie);
+  const chargeA = await request("POST", `/api/cobros/${sale2.data.sale.id}/pay`, { method: "qr" }, cookie);
+  const dupCharge = await request("POST", `/api/cobros/${sale2.data.sale.id}/pay`, { method: "qr" }, cookie);
+  check("Cargo activo bloquea duplicado", dupCharge.status === 409);
+  await new Promise((r) => setTimeout(r, 2300));
+  const chargeB = await request("POST", `/api/cobros/${sale2.data.sale.id}/pay`, { method: "qr" }, cookie);
+  check("Cargo vencido se regenera", chargeB.status === 200 && chargeB.data.charge.attemptId !== chargeA.data.charge.attemptId);
+  const mismatch = await request("POST", "/api/webhooks/pey", { type: "codi.pn.payment_received", transactionId: "mock-pay-mismatch", metadata: { externalMetadata: { aztlanAttemptId: chargeB.data.charge.attemptId } } }, cookie);
+  check("Webhook con tipo distinto al método se rechaza", mismatch.status === 422);
+  const late = await request("POST", `/api/attempts/${chargeA.data.charge.attemptId}/simulate`, {}, cookie);
+  check("Pago tardío del intento vencido concilia", late.status === 200 && late.data.duplicate === false);
+  // Pago doble: el intento nuevo también se paga -> se marca para reembolso
+  const doubled = await request("POST", `/api/attempts/${chargeB.data.charge.attemptId}/simulate`, {}, cookie);
+  check("Pago doble se marca para reembolso", doubled.status === 200 && doubled.data.duplicatePayment === true && doubled.data.refundRequired === true);
+  const salesAfter = await request("GET", "/api/cobros", undefined, cookie);
+  check("Conciliación lista el reembolso pendiente", (salesAfter.data.duplicateRefunds ?? []).length >= 1);
+  // AT-01/N2: participante con OTP + invitación, autorización por participante
+  const tanda2 = await request("POST", "/api/tandas", { organizerName: "Test", groupName: "Tanda OTP", amountPerTurn: 100, members: 2, cadence: "semanal", startDate: "2027-01-15" }, cookie);
+  const invite = await request("POST", `/api/tandas/${tanda2.data.tanda.id}/invite`, { phone: "5599998877" }, cookie);
+  check("Admin crea invitación", invite.status === 201 && !!invite.data.invitationCode);
+  const otpReq = await request("POST", "/api/auth/participant/request-otp", { phone: "5599998877" });
+  check("OTP demo local se muestra en pantalla", otpReq.status === 200 && /^\d{6}$/.test(otpReq.data.demoCode ?? ""));
+  await new Promise((r) => setTimeout(r, 300));
+  const otpCode = serverOut.match(/\[OTP demo\][^\n]*código (\d{6})/)?.[1];
+  check("OTP demo entregado por canal simulado", !!otpCode);
+  const otpVerify = await request("POST", "/api/auth/participant/verify-otp", { phone: "5599998877", code: otpCode });
+  const pCookie = otpVerify.response.headers.get("set-cookie")?.split(";")[0] ?? "";
+  check("OTP verificado emite sesión de participante", otpVerify.status === 200 && pCookie.includes("aztlan_participant_session="));
+  const joinNoInvite = await request("POST", `/api/tandas/${tanda2.data.tanda.id}/join`, { name: "Participante OTP", phone: "5599998877" }, pCookie);
+  check("Participante sin invitación no entra", joinNoInvite.status === 403);
+  const joinInvite = await request("POST", `/api/tandas/${tanda2.data.tanda.id}/join`, { name: "Participante OTP", phone: "5599998877", invitationCode: invite.data.invitationCode }, pCookie);
+  check("Participante con invitación entra", joinInvite.status === 201 && !("phone" in (joinInvite.data.participant ?? {})));
+  const pDetail = await request("GET", `/api/tandas/${tanda2.data.tanda.id}`, undefined, pCookie);
+  check("Participante ve su tanda sin teléfonos", pDetail.status === 200 && !JSON.stringify(pDetail.data).includes("5599998877"));
+  const pPayOther = await request("POST", `/api/tandas/${tanda2.data.tanda.id}/pay`, { participantId: member.data.participant.id, method: "qr" }, pCookie);
+  check("Participante no paga turno ajeno", pPayOther.status === 403 || pPayOther.status === 404);
+  const pCreateSale = await request("POST", "/api/cobros", { vendorName: "X", stallName: "Y", description: "Z", amount: 10 }, pCookie);
+  check("Participante no crea cobros de admin", pCreateSale.status === 401);
+  const myTandas = await request("GET", "/api/me/tandas", undefined, pCookie);
+  check("Mis tandas lista la tanda del participante", myTandas.status === 200 && myTandas.data.tandas?.some((t) => t.tanda.id === tanda2.data.tanda.id && t.nextPayment?.amount === 100));
+  const adminMine = await request("GET", "/api/me/tandas", undefined, cookie);
+  check("Mis tandas es solo para participantes", adminMine.status === 403);
+  const foreignSim = await request("POST", `/api/attempts/${charge.data.charge?.attemptId}/simulate`, {}, pCookie);
+  check("Participante no puede tocar cobros ajenos", foreignSim.status === 404);
+  const me = await request("GET", "/api/auth/me", undefined, pCookie);
+  check("Sesión de participante sin teléfono completo", me.data.role === "participant" && !JSON.stringify(me.data).includes("5599998877"));
+
+  // N7: quien ya recibió su turno no puede abandonar
+  const tanda3 = await request("POST", "/api/tandas", { organizerName: "Test", groupName: "Tanda Rotación", amountPerTurn: 50, members: 2, cadence: "semanal", startDate: "2027-01-15" }, cookie);
+  const mA = await request("POST", `/api/tandas/${tanda3.data.tanda.id}/join`, { name: "Recibe Uno", phone: "5511112222" }, cookie);
+  const mB = await request("POST", `/api/tandas/${tanda3.data.tanda.id}/join`, { name: "Paga Dos", phone: "5522223333" }, cookie);
+  for (const m of [mA, mB]) {
+    const pay = await request("POST", `/api/tandas/${tanda3.data.tanda.id}/pay`, { participantId: m.data.participant.id, method: "qr" }, cookie);
+    await request("POST", `/api/attempts/${pay.data.charge.attemptId}/simulate`, {}, cookie);
+  }
+  const abandonReceived = await request("POST", `/api/tandas/${tanda3.data.tanda.id}/abandon`, { participantId: mA.data.participant.id }, cookie);
+  check("Quien ya recibió no abandona", abandonReceived.status === 409);
+  // Promovido de la lista de espera: debe los turnos cerrados (no los recibe gratis)
+  const mC = await request("POST", `/api/tandas/${tanda3.data.tanda.id}/join`, { name: "Espera Tres", phone: "5533334444" }, cookie);
+  check("Tercero va a lista de espera", mC.status === 201 && mC.data.status === "waitlisted");
+  const abandonB = await request("POST", `/api/tandas/${tanda3.data.tanda.id}/abandon`, { participantId: mB.data.participant.id }, cookie);
+  check("Abandono promueve al de la espera", abandonB.status === 200 && abandonB.data.promoted?.turnOrder === 2);
+  const d3 = await request("GET", `/api/tandas/${tanda3.data.tanda.id}`, undefined, cookie);
+  const promotedId = abandonB.data.promoted?.id;
+  const promotedPays = (d3.data.payments ?? []).filter((p) => p.participantId === promotedId);
+  check("Promovido debe el turno cerrado (sin pago gratis)", promotedPays.length === 2 && promotedPays.every((p) => p.status === "pendiente") && promotedPays.some((p) => p.installmentNumber === 1 && p.catchUp === true));
+  check("Turno cerrado sigue cerrado", d3.data.turns?.[0]?.complete === true);
+  const bRow = (d3.data.participants ?? []).find((p) => p.id === mB.data.participant.id);
+  check("Quien abandonó queda con reembolso", bRow?.refundOwed === 50);
+  const payC = await request("POST", `/api/tandas/${tanda3.data.tanda.id}/pay`, { participantId: promotedId, method: "qr" }, cookie);
+  const payCDetail = await request("GET", `/api/tandas/${tanda3.data.tanda.id}`, undefined, cookie);
+  const firstCharged = (payCDetail.data.payments ?? []).find((p) => p.id === payC.data.payment?.id);
+  check("Promovido paga primero la reposición", payC.status === 200 && firstCharged?.installmentNumber === 1);
+  const list3 = await request("GET", "/api/tandas", undefined, cookie);
+  check("Tanda con cupo completo queda llena", list3.data.tandas?.find((t) => t.id === tanda3.data.tanda.id)?.status === "llena");
+  const payout1 = await request("POST", `/api/tandas/${tanda3.data.tanda.id}/payouts`, { turn: 1, method: "transferencia", reference: "SPEI 1" }, cookie);
+  check("Registra entrega de bolsa de turno completo", payout1.status === 201 && payout1.data.payout?.amount === 50);
+  const payoutAgain = await request("POST", `/api/tandas/${tanda3.data.tanda.id}/payouts`, { turn: 1, method: "efectivo", reference: "" }, cookie);
+  check("No registra dos veces la misma entrega", payoutAgain.status === 409);
+  const payoutOpen = await request("POST", `/api/tandas/${tanda3.data.tanda.id}/payouts`, { turn: 2, method: "efectivo", reference: "" }, cookie);
+  check("No entrega un turno incompleto", payoutOpen.status === 409);
+  const refundB = await request("POST", "/api/refunds", { participantId: mB.data.participant.id }, cookie);
+  check("Marca reembolso de quien salió", refundB.status === 200 && refundB.data.amount === 50);
+  const refundAgain = await request("POST", "/api/refunds", { participantId: mB.data.participant.id }, cookie);
+  check("No marca dos veces el mismo reembolso", refundAgain.status === 409);
+  // N2: x-forwarded-for no confiable no evade el límite de login
+  let lastLoginStatus = 0;
+  for (let i = 0; i < 6; i++) {
+    const r = await fetch(BASE + "/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json", Origin: BASE, "x-forwarded-for": `203.0.113.${i}` }, body: JSON.stringify({ password: "incorrecta" }) });
+    lastLoginStatus = r.status;
+  }
+  check("Límite de login no se evade con x-forwarded-for", lastLoginStatus === 429);
+  const logout = await request("POST", "/api/auth/logout", {}, cookie);
+  check("Cierra sesión", logout.status === 200);
+  const afterLogout = await request("GET", "/api/cobros", undefined, cookie);
+  check("Sesión cerrada ya no autoriza", afterLogout.status === 401);
+  console.log(failures === 0 ? "SMOKE TEST DONE — todo PASS" : `SMOKE TEST DONE — ${failures} FAILURES`);
+} catch (error) {
+  console.error(error);
+  failures++;
+} finally {
+  if (server && server.exitCode === null) { server.kill("SIGTERM"); }
+  await rm(temp, { recursive: true, force: true });
+  process.exitCode = failures === 0 ? 0 : 1;
+}

@@ -1,0 +1,64 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os"; import path from "node:path"; import crypto from "node:crypto";
+let failures=0; const check=(l,c)=>{console.log(`${c?"PASS":"FAIL"} ${l}`); if(!c)failures++;};
+async function start(port, env, temp){
+  const server=spawn(process.execPath,["node_modules/next/dist/bin/next","dev","-H","127.0.0.1","-p",String(port)],{cwd:process.cwd(),env:{...process.env,...env,AZTLAN_DB_PATH:path.join(temp,"db.json")},stdio:["ignore","ignore","inherit"]});
+  for(let i=0;i<90;i++){try{const r=await fetch(`http://127.0.0.1:${port}/login`); if(r.ok)break;}catch{} await new Promise(r=>setTimeout(r,1000));}
+  return server;
+}
+const temp=await mkdtemp(path.join(os.tmpdir(),"aztlan-sec-"));
+const baseEnv={AZTLAN_ADMIN_PASSWORD:"Test-only-Admin-Password-2026!",AZTLAN_SESSION_SECRET:"test-only-session-secret-with-more-than-32-bytes"};
+let server;
+try{
+  // N1 fail-closed: modo real sin HTTPS/DATABASE_URL -> 503 genérico
+  server=await start(3101,{...baseEnv,NODE_ENV:"development",PEY_MOCK:"0",APP_URL:"http://127.0.0.1:3101",PEY_API_KEY:"fake",PEY_API_KEY_ID:"key-1",PEY_WEBHOOK_SECRET:"whsec_"+Buffer.alloc(32,1).toString("base64")},temp);
+  let r=await fetch("http://127.0.0.1:3101/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json",Origin:"http://127.0.0.1:3101"},body:JSON.stringify({password:baseEnv.AZTLAN_ADMIN_PASSWORD})});
+  let data=await r.json().catch(()=>({}));
+  check("Modo real sin HTTPS/Postgres falla cerrado",(r.status===503||r.status===403) && !JSON.stringify(data).includes("PEY_"));
+  server.kill("SIGTERM"); await new Promise(r=>setTimeout(r,1000));
+  // Producción sin proxy de confianza: todos compartirían la misma IP -> falla cerrado
+  server=await start(3103,{...baseEnv,NODE_ENV:"development",PEY_MOCK:"0",APP_URL:"https://example.test",AZTLAN_ALLOW_JSON_DEMO:"1",PEY_API_KEY:"fake",PEY_API_KEY_ID:"key-1",PEY_WEBHOOK_SECRET:"whsec_"+Buffer.alloc(32,1).toString("base64")},temp);
+  r=await fetch("http://127.0.0.1:3103/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json",Origin:"https://example.test"},body:JSON.stringify({password:baseEnv.AZTLAN_ADMIN_PASSWORD})});
+  check("Producción sin AZTLAN_TRUST_PROXY falla cerrado",r.status===503);
+  server.kill("SIGTERM"); await new Promise(r=>setTimeout(r,1000));
+  // Webhook real firmado: apiKeyId/concepto/importe/método y secreto corto
+  const secret="whsec_"+Buffer.alloc(32,7).toString("base64");
+  const db={vendors:[],sales:[{id:"sal_2",vendorId:"ven_1",description:"Despensa QR",amount:320,status:"pendiente",numRef:"7654321",transactionId:null,chargeMethod:"qr",activeAttemptId:"att_2",paidAt:null,createdAt:new Date().toISOString()},{id:"sal_1",vendorId:"ven_1",description:"Venta real",amount:150,status:"pendiente",numRef:"1234567",transactionId:"txn-real-1",chargeMethod:"qr",activeAttemptId:"att_1",paidAt:null,createdAt:new Date().toISOString()}],tandas:[],participants:[],payments:[],waitlist:[],processedWebhooks:[],chargeAttempts:[{id:"att_1",kind:"cobro",operationId:"sal_1",tandaId:null,participantId:null,method:"qr",amount:150,numRef:"1234567",concept:"Venta real",idempotencyKey:"idem-1",transactionId:"txn-real-1",phoneHash:null,status:"pendiente",expiresAt:new Date(Date.now()+3600_000).toISOString(),createdAt:new Date().toISOString(),paidAt:null},{id:"att_2",kind:"cobro",operationId:"sal_2",tandaId:null,participantId:null,method:"qr",amount:320,numRef:"7654321",concept:"Despensa QR",idempotencyKey:"idem-2",transactionId:null,qrId:"35a13c183a",phoneHash:null,status:"pendiente",expiresAt:new Date(Date.now()+3600_000).toISOString(),createdAt:new Date().toISOString(),paidAt:null}],participantAccounts:[],otpChallenges:[],invitations:[],revokedSessions:[],loginAttempts:[],seeded:false};
+  await writeFile(path.join(temp,"db.json"),JSON.stringify(db));
+  server=await start(3102,{...baseEnv,NODE_ENV:"development",PEY_MOCK:"0",APP_URL:"https://example.test",AZTLAN_ALLOW_JSON_DEMO:"1",PEY_API_KEY:"fake",PEY_API_KEY_ID:"key-1",PEY_WEBHOOK_SECRET:secret,AZTLAN_TRUST_PROXY:"1"},temp);
+  async function webhook(body){
+    const raw=JSON.stringify(body); const id="msg_"+crypto.randomUUID(); const ts=String(Math.floor(Date.now()/1000));
+    const sig=crypto.createHmac("sha256",Buffer.from(secret.slice(6),"base64")).update(`${id}.${ts}.${raw}`).digest("base64");
+    const res=await fetch("http://127.0.0.1:3102/api/webhooks/pey",{method:"POST",headers:{"Content-Type":"application/json","webhook-id":id,"webhook-timestamp":ts,"webhook-signature":`v1,${sig}`},body:raw});
+    return res.status;
+  }
+  const good={type:"codi.qr.payment_received",transactionId:"txn-real-1",amount:150,numRef:"1234567",concept:"Venta real",apiKeyId:"key-1",datePaid:new Date().toISOString()};
+  check("Webhook real con apiKeyId ajeno se rechaza",await webhook({...good,apiKeyId:"otra"})===422);
+  check("Webhook real con concepto distinto se rechaza",await webhook({...good,concept:"Otro"})===422);
+  check("Webhook real con importe distinto se rechaza",await webhook({...good,amount:151})===422);
+  check("Webhook real válido confirma",await webhook(good)===200);
+  check("Webhook real repetido idempotente",await webhook(good)===200);
+  // Formato exacto de docs.pey.mx (QR): transactionId nuevo por pago, codiQrId del QR,
+  // datePaid en segundos, concepto con prefijo "(dev) " de sandbox y metadata.externalMetadata.
+  const peyQr={amount:320,apiKeyId:"key-1",bankAccountId:"01JBAVWE4NS5TGXHWGMX3KH23Q",codiQrId:"35a13c183a",concept:"(dev) Despensa QR",datePaid:Math.floor(Date.now()/1000),metadata:{clabe:"000000000000000000",bankCode:40012,accountType:40,description:"(dev) Despensa QR",trackingKey:"0192191042",externalMetadata:{aztlanAttemptId:"att_2"}},numRef:"7654321",transactionId:"01M3QR8H0RH0XBCKYYD242YXNV",type:"codi.qr.payment_received"};
+  check("Webhook QR con formato real de Pey confirma",await webhook(peyQr)===200);
+  check("Mismo QR pagado otra vez queda como pago doble",await webhook({...peyQr,transactionId:"01M3QR8H0RH0XBCKYYD242YXNX"})===200);
+  check("Webhook con referencia de otro QR se rechaza",await webhook({...peyQr,transactionId:"01M3QR8H0RH0XBCKYYD242YXNZ",codiQrId:"otroqr"})===422);
+  // Cookie: solo vale el nombre con prefijo __Host- en modo seguro
+  const exp=Math.floor(Date.now()/1000)+3600; const payload=`${exp}.${crypto.randomBytes(16).toString("base64url")}.admin.${Buffer.from("admin").toString("base64url")}`;
+  const token=`${payload}.${crypto.createHmac("sha256",baseEnv.AZTLAN_SESSION_SECRET).update(payload).digest("base64url")}`;
+  const withCookie=(c)=>fetch("http://127.0.0.1:3102/api/cobros",{headers:{Cookie:c}}).then(r=>r.status);
+  check("Cookie con prefijo __Host- autoriza",await withCookie(`__Host-aztlan_session=${token}`)===200);
+  check("Cookie sin prefijo se ignora en modo seguro",await withCookie(`aztlan_session=${token}`)===401);
+  // IP real: el primer X-Forwarded-For lo inventa el cliente; cuenta el del proxy
+  const login=(xff,pw)=>fetch("http://127.0.0.1:3102/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json",Origin:"https://example.test","x-forwarded-for":xff},body:JSON.stringify({password:pw})}).then(r=>r.status);
+  let last=0; for(let i=0;i<6;i++) last=await login(`10.0.0.${i}, 198.51.100.7`,"incorrecta");
+  check("Falsificar el primer X-Forwarded-For no evade el límite",last===429);
+  const otpReal=await fetch("http://127.0.0.1:3102/api/auth/participant/request-otp",{method:"POST",headers:{"Content-Type":"application/json",Origin:"https://example.test","x-forwarded-for":"198.51.100.9"},body:JSON.stringify({phone:"5512345678"})});
+  const otpBody=await otpReal.text();
+  check("Fuera de demo local el código OTP nunca va en la respuesta",otpReal.status===503 && !/\d{6}/.test(otpBody.replace(/5512345678/g,"")));
+  check("Otro cliente no queda bloqueado",await login("198.51.100.8",baseEnv.AZTLAN_ADMIN_PASSWORD)===200);
+  server.kill("SIGTERM");
+}catch(e){console.error(e);failures++;}
+finally{if(server&&server.exitCode===null)server.kill("SIGTERM"); await rm(temp,{recursive:true,force:true}); console.log(failures===0?"SECURITY TEST DONE — todo PASS":`SECURITY TEST DONE — ${failures} FAILURES`); process.exitCode=failures===0?0:1;}

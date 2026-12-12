@@ -1,0 +1,52 @@
+@import "tailwindcss";
+
+/* Paleta: jade (confianza, dinero) + cempasúchil (el turno que toca) sobre
+   papel amate claro. Solo tema claro: los cobros se muestran igual a todos. */
+:root {
+  --background: #fbf7ef;
+  --foreground: #1c1917;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --color-jade-50: #ecf8f2;
+  --color-jade-100: #d2efe0;
+  --color-jade-600: #12805a;
+  --color-jade-700: #0d6a4a;
+  --color-jade-800: #0a553c;
+  --color-jade-900: #083f2d;
+  --color-cempa-100: #fdefcf;
+  --color-cempa-400: #f5b52e;
+  --color-cempa-500: #e89a0c;
+  --color-cempa-700: #9a5d05;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+}
+
+@layer components {
+  .card { @apply rounded-2xl border border-stone-200 bg-white p-5 shadow-sm; }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-full bg-jade-800 px-5 py-3 font-semibold text-white transition hover:bg-jade-900 disabled:cursor-not-allowed disabled:opacity-50; }
+  .btn-outline { @apply inline-flex items-center justify-center gap-2 rounded-full border border-jade-700 bg-white px-5 py-3 font-semibold text-jade-900 transition hover:bg-jade-50 disabled:opacity-50; }
+  .btn-sm { @apply px-4 py-2 text-sm; }
+  .btn-danger { @apply inline-flex items-center justify-center gap-2 rounded-full border border-red-300 bg-white px-4 py-2 text-sm font-semibold text-red-700 transition hover:bg-red-50; }
+  .input { @apply mt-1 w-full rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-base outline-none transition focus:border-jade-700 focus:ring-2 focus:ring-jade-700/20; }
+  .label { @apply block text-sm font-medium text-stone-700; }
+  .badge { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold; }
+  .badge-ok { @apply bg-jade-100 text-jade-900; }
+  .badge-warn { @apply bg-cempa-100 text-cempa-700; }
+  .badge-bad { @apply bg-red-100 text-red-800; }
+  .badge-muted { @apply bg-stone-100 text-stone-600; }
+  .alert-ok { @apply rounded-xl border border-jade-100 bg-jade-50 px-4 py-3 text-jade-900; }
+  .alert-err { @apply rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-red-800; }
+  .eyebrow { @apply text-xs font-semibold uppercase tracking-wider text-jade-700; }
+}
+
+@keyframes pop { 0% { transform: scale(.6); opacity: 0 } 70% { transform: scale(1.08) } 100% { transform: scale(1); opacity: 1 } }
+.animate-pop { animation: pop .45s ease-out both; }

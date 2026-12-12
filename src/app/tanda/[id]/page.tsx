@@ -1,0 +1,322 @@
+"use client";
+
+import Link from "next/link";
+import { use, useCallback, useEffect, useRef, useState } from "react";
+import { QrCharge, type ChargeView } from "@/components/QrCharge";
+import { api, cadenceLabel, fmtDate, money, todayIso } from "@/lib/ui";
+
+interface ParticipantRow {
+  id: string; name: string; turnOrder: number; status: string;
+  paidInstallments: number; totalInstallments: number; overdueCount: number;
+  nextPayment: { installmentNumber: number; amount: number; dueDate: string; catchUp: boolean } | null;
+  refundOwed?: number; refundPaidAt?: string | null;
+}
+interface TurnRow {
+  turn: number; recipientName: string | null; recipientId: string | null; paidCount: number; memberCount: number;
+  complete: boolean; isCurrent: boolean; dueDate: string; collected: number;
+  payout: { amount: number; method: string; reference: string; deliveredAt: string } | null;
+}
+interface Detail {
+  role: "admin" | "participant"; myParticipantId: string | null;
+  tanda: { id: string; groupName: string; organizerName: string; installments: number; installmentAmount: number; cadence: string; stock: number; startDate: string; status: string };
+  participants: ParticipantRow[];
+  waitlist: { id: string; position: number; name?: string }[];
+  turns: TurnRow[];
+  duplicateRefunds?: { id: string; amount: number; receivedAt: string; refundedAt: string | null }[];
+}
+type ActiveCharge = { charge: ChargeView; amount: number; concept: string };
+
+const STATUS: Record<string, [string, string]> = { abierta: ["Abierta", "badge-ok"], llena: ["Cupo lleno", "badge-warn"], cerrada: ["Terminada", "badge-muted"] };
+
+export default function TandaPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  const [d, setD] = useState<Detail | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [active, setActive] = useState<ActiveCharge | null>(null);
+  const [busy, setBusy] = useState(false);
+  const chargeRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (active) chargeRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); }, [active]);
+
+  const fetchDetail = useCallback(() => api<Detail>(`/api/tandas/${id}`).then((r) => {
+    if (!r.ok) { setLoadError(r.status === 401 ? "auth" : r.data.error ?? "No se pudo cargar la tanda."); return; }
+    setD(r.data);
+  }), [id]);
+  const load = fetchDetail;
+  useEffect(() => { void fetchDetail(); }, [fetchDetail]);
+
+  const say = (ok: boolean, text: string) => { setMsg({ ok, text }); window.scrollTo({ top: 0, behavior: "smooth" }); };
+
+  async function charge(p: ParticipantRow, method: "qr" | "push") {
+    setBusy(true); setMsg(null);
+    const r = await api<{ charge: ChargeView; payment: { installmentNumber: number; amount: number } }>(`/api/tandas/${id}/pay`, { method: "POST", body: { participantId: p.id, method } });
+    setBusy(false);
+    if (!r.ok) { say(false, r.data.error ?? "No se pudo generar el cobro."); return; }
+    setActive({ charge: r.data.charge, amount: r.data.payment.amount, concept: `${p.name} · cuota ${r.data.payment.installmentNumber} de ${d?.tanda.installments}` });
+  }
+  async function abandon(p: ParticipantRow) {
+    setBusy(true);
+    const r = await api<{ message?: string }>(`/api/tandas/${id}/abandon`, { method: "POST", body: { participantId: p.id } });
+    setBusy(false);
+    say(r.ok, r.ok ? r.data.message ?? "Listo." : r.data.error ?? "No se pudo dar de baja.");
+    await load();
+  }
+  async function refund(body: Record<string, string>) {
+    const r = await api("/api/refunds", { method: "POST", body });
+    say(r.ok, r.ok ? "Reembolso registrado como devuelto." : r.data.error ?? "No se pudo registrar.");
+    await load();
+  }
+
+  if (loadError) return (
+    <main className="mx-auto max-w-md px-5 py-12 text-center">
+      {loadError === "auth" ? (<><p className="text-stone-600">Entra para ver esta tanda.</p><div className="mt-4 flex justify-center gap-2"><Link href="/entrar" className="btn">Soy integrante</Link><Link href="/login" className="btn-outline">Organizo</Link></div></>) : <p className="alert-err">{loadError}</p>}
+    </main>
+  );
+  if (!d) return <main className="mx-auto max-w-3xl px-5 py-12 text-stone-500">Cargando tanda…</main>;
+
+  const admin = d.role === "admin";
+  const me = d.participants.find((p) => p.id === d.myParticipantId) ?? null;
+  const activeMembers = d.participants.filter((p) => p.status !== "abandonado");
+  const pot = d.tanda.installmentAmount * d.tanda.installments;
+  const [statusText, statusClass] = STATUS[d.tanda.status] ?? [d.tanda.status, "badge-muted"];
+  const current = d.turns.find((t) => t.isCurrent);
+
+  return (
+    <main className="mx-auto max-w-3xl px-5 py-8">
+      {admin && <Link href="/tandas" className="text-sm font-medium text-jade-700 hover:underline">← Todas las tandas</Link>}
+      {!admin && <Link href="/mis-tandas" className="text-sm font-medium text-jade-700 hover:underline">← Mis tandas</Link>}
+
+      <section className="mt-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="eyebrow">Tanda familiar · organiza {d.tanda.organizerName}</p>
+          <span className={`badge ${statusClass}`}>{statusText}</span>
+        </div>
+        <h1 className="mt-1 text-3xl font-bold sm:text-4xl">{d.tanda.groupName}</h1>
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <Stat label="Cuota" value={money(d.tanda.installmentAmount)} sub={cadenceLabel(d.tanda.cadence)} />
+          <Stat label="Bolsa por turno" value={money(pot)} sub="cuando están todos" />
+          <Stat label="Integrantes" value={`${activeMembers.length}/${d.tanda.stock}`} sub={d.waitlist.length ? `${d.waitlist.length} en espera` : "lugares"} />
+          <Stat label="Inicio" value={fmtDate(d.tanda.startDate, { day: "numeric", month: "short" })} sub={current ? `turno actual #${current.turn}` : "rotación completa"} />
+        </div>
+      </section>
+
+      {msg && <p role="status" className={`mt-5 ${msg.ok ? "alert-ok" : "alert-err"}`}>{msg.text}</p>}
+      {active && <div ref={chargeRef} className="mt-5 scroll-mt-4"><QrCharge charge={active.charge} amount={active.amount} concept={active.concept} onPaid={() => { setActive(null); say(true, "Pago confirmado. La rotación ya está actualizada."); void load(); }} onClose={() => setActive(null)} /></div>}
+
+      {me && !active && <MyPlace d={d} me={me} pot={pot} busy={busy} onPay={(m) => void charge(me, m)} onAbandon={() => void abandon(me)} />}
+
+      <section className="mt-8">
+        <h2 className="text-xl font-bold">Rotación</h2>
+        <p className="text-sm text-stone-600">Cada turno, todos pagan su cuota y una persona recibe la bolsa.</p>
+        <ol className="relative mt-4 space-y-3 border-l-2 border-stone-200 pl-6">
+          {d.turns.map((t) => <TurnItem key={t.turn} t={t} admin={admin} tandaId={id} onDone={(text) => { say(true, text); void load(); }} onError={(text) => say(false, text)} />)}
+        </ol>
+      </section>
+
+      <section className="mt-8">
+        <h2 className="text-xl font-bold">Integrantes</h2>
+        <ul className="mt-3 space-y-2">
+          {d.participants.map((p) => <MemberItem key={p.id} p={p} admin={admin} isMe={p.id === d.myParticipantId} busy={busy} onCharge={(m) => void charge(p, m)} onAbandon={() => void abandon(p)} onRefund={() => void refund({ participantId: p.id })} />)}
+          {d.participants.length === 0 && <li className="card text-stone-500">Aún no hay integrantes. {admin ? "Invita a la primera persona abajo." : ""}</li>}
+        </ul>
+        {d.waitlist.length > 0 && (
+          <div className="mt-3 rounded-xl bg-stone-100 px-4 py-3 text-sm text-stone-700">
+            <span className="font-semibold">Lista de espera:</span> {admin ? d.waitlist.map((w) => `#${w.position} ${w.name}`).join(" · ") : `${d.waitlist.length} persona(s)`}. Si alguien sale, el primero entra en su lugar y repone los turnos ya cerrados.
+          </div>
+        )}
+      </section>
+
+      {admin && d.tanda.status !== "cerrada" && <AdminInvite tandaId={id} onAdded={(text) => { say(true, text); void load(); }} />}
+
+      {admin && (d.duplicateRefunds ?? []).some((x) => !x.refundedAt) && (
+        <section className="card mt-6 border-cempa-400">
+          <h2 className="font-bold">Pagos dobles por devolver</h2>
+          <ul className="mt-2 space-y-2 text-sm">
+            {d.duplicateRefunds!.filter((x) => !x.refundedAt).map((x) => (
+              <li key={x.id} className="flex items-center justify-between gap-2"><span>{money(x.amount)} recibido el {fmtDate(x.receivedAt)}</span><button className="btn-outline btn-sm" onClick={() => void refund({ duplicateId: x.id })}>Marcar devuelto</button></li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </main>
+  );
+}
+
+function Stat({ label, value, sub }: { label: string; value: string; sub: string }) {
+  return <div className="rounded-xl border border-stone-200 bg-white px-3 py-2"><p className="text-xs text-stone-500">{label}</p><p className="text-lg font-bold">{value}</p><p className="text-xs text-stone-500">{sub}</p></div>;
+}
+
+function MyPlace({ d, me, pot, busy, onPay, onAbandon }: { d: Detail; me: ParticipantRow; pot: number; busy: boolean; onPay: (m: "qr" | "push") => void; onAbandon: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  const myTurn = d.turns.find((t) => t.turn === me.turnOrder);
+  const n = me.nextPayment;
+  const overdue = n && !n.catchUp && n.dueDate < todayIso();
+  const pct = Math.round((me.paidInstallments / me.totalInstallments) * 100);
+  return (
+    <section className="card mt-6 border-jade-600">
+      <p className="eyebrow">Tu lugar</p>
+      <div className="mt-2 grid gap-4 sm:grid-cols-2">
+        <div className="rounded-xl bg-jade-50 p-4">
+          <p className="text-sm text-stone-600">Recibes en el turno #{me.turnOrder}</p>
+          <p className="text-3xl font-bold text-jade-900">{money(pot)}</p>
+          <p className="text-sm text-stone-600">{myTurn?.payout ? `Entregado el ${fmtDate(myTurn.payout.deliveredAt)} ✓` : fmtDate(myTurn?.dueDate ?? d.tanda.startDate, { weekday: "long", day: "numeric", month: "long" })}</p>
+        </div>
+        <div className="rounded-xl bg-stone-50 p-4">
+          {me.status === "completado" ? (<><p className="text-sm text-stone-600">Cuotas</p><p className="text-2xl font-bold text-jade-900">¡Completaste todo! 🎉</p></>) : n ? (<>
+            <p className="text-sm text-stone-600">{n.catchUp ? "Cuota de reposición (turno ya cerrado)" : `Cuota ${n.installmentNumber} de ${me.totalInstallments}`}</p>
+            <p className={`text-3xl font-bold ${overdue ? "text-red-700" : ""}`}>{money(n.amount)}</p>
+            <p className={`text-sm ${overdue ? "font-semibold text-red-700" : "text-stone-600"}`}>{n.catchUp ? "Págala cuanto antes" : `${overdue ? "Venció el" : "Vence el"} ${fmtDate(n.dueDate, { weekday: "long", day: "numeric", month: "long" })}`}</p>
+          </>) : <p className="font-semibold">Sin cuotas pendientes</p>}
+        </div>
+      </div>
+      <div className="mt-4 flex items-center gap-3"><div className="h-2.5 flex-1 overflow-hidden rounded-full bg-stone-200"><div className="h-full bg-jade-600 transition-all" style={{ width: `${pct}%` }} /></div><span className="text-sm text-stone-600">{me.paidInstallments}/{me.totalInstallments} pagadas</span></div>
+      {me.status === "activo" && n && (
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button disabled={busy} onClick={() => onPay("push")} className="btn">Pagar desde mi banco (CoDi)</button>
+          <button disabled={busy} onClick={() => onPay("qr")} className="btn-outline">Mostrar QR</button>
+        </div>
+      )}
+      {me.status === "activo" && !myTurn?.complete && (
+        <div className="mt-4 border-t border-stone-100 pt-3 text-sm">
+          {!confirm ? <button className="text-stone-500 underline" onClick={() => setConfirm(true)}>Salir de la tanda</button> : (
+            <span className="flex flex-wrap items-center gap-2"><span className="text-stone-700">Te devolverán lo que ya pagaste y tu lugar pasa a la lista de espera.</span><button className="btn-danger" onClick={onAbandon}>Sí, salir</button><button className="text-stone-500" onClick={() => setConfirm(false)}>Cancelar</button></span>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function TurnItem({ t, admin, tandaId, onDone, onError }: { t: TurnRow; admin: boolean; tandaId: string; onDone: (m: string) => void; onError: (m: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [method, setMethod] = useState("transferencia");
+  const [reference, setReference] = useState("");
+  const late = !t.complete && t.dueDate < todayIso();
+  const dot = t.payout ? "bg-jade-600 text-white" : t.complete ? "bg-cempa-400 text-white" : t.isCurrent ? "bg-white border-2 border-cempa-400 text-cempa-700" : "bg-stone-200 text-stone-600";
+  const pct = t.memberCount ? Math.round((t.paidCount / t.memberCount) * 100) : 0;
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    const r = await api(`/api/tandas/${tandaId}/payouts`, { method: "POST", body: { turn: t.turn, method, reference } });
+    if (!r.ok) { onError(r.data.error ?? "No se pudo registrar."); return; }
+    setOpen(false); onDone(`Entrega del turno #${t.turn} registrada.`);
+  }
+  return (
+    <li className={`card relative ${t.isCurrent ? "border-cempa-400" : ""}`}>
+      <span className={`absolute -left-[42px] top-4 flex h-8 w-8 items-center justify-center rounded-full text-sm font-bold ${dot}`}>{t.payout ? "✓" : t.turn}</span>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <p className="font-semibold">Turno #{t.turn} · <span className="text-jade-900">{t.recipientName ?? "lugar libre"}</span></p>
+          <p className="text-sm text-stone-500">Cuotas hasta el {fmtDate(t.dueDate)}</p>
+        </div>
+        {t.payout ? <span className="badge badge-ok">Entregado {money(t.payout.amount)}</span>
+          : t.complete ? <span className="badge badge-warn">Listo para entregar</span>
+          : late ? <span className="badge badge-bad">Atrasado</span>
+          : t.isCurrent ? <span className="badge badge-warn">En curso</span>
+          : <span className="badge badge-muted">Próximo</span>}
+      </div>
+      {!t.payout && (
+        <div className="mt-3 flex items-center gap-3"><div className="h-2 flex-1 overflow-hidden rounded-full bg-stone-200"><div className={`h-full ${t.complete ? "bg-cempa-400" : "bg-jade-600"}`} style={{ width: `${pct}%` }} /></div><span className="text-xs text-stone-600">{t.paidCount}/{t.memberCount} pagaron · {money(t.collected)}</span></div>
+      )}
+      {t.payout && <p className="mt-2 text-xs text-stone-500">Por {t.payout.method}{t.payout.reference ? ` · ref. ${t.payout.reference}` : ""} · {fmtDate(t.payout.deliveredAt)}</p>}
+      {admin && t.complete && !t.payout && t.recipientId && (!open ? (
+        <button className="btn btn-sm mt-3" onClick={() => setOpen(true)}>Registrar entrega de {money(t.collected)}</button>
+      ) : (
+        <form onSubmit={save} className="mt-3 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+          <select className="input mt-0" value={method} onChange={(e) => setMethod(e.target.value)}><option value="transferencia">Transferencia</option><option value="codi">CoDi</option><option value="efectivo">Efectivo</option></select>
+          <input className="input mt-0" placeholder="Referencia o folio (opcional)" maxLength={80} value={reference} onChange={(e) => setReference(e.target.value)} />
+          <button className="btn btn-sm">Guardar</button>
+        </form>
+      ))}
+    </li>
+  );
+}
+
+function MemberItem({ p, admin, isMe, busy, onCharge, onAbandon, onRefund }: { p: ParticipantRow; admin: boolean; isMe: boolean; busy: boolean; onCharge: (m: "qr" | "push") => void; onAbandon: () => void; onRefund: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  const pct = Math.round((p.paidInstallments / p.totalInstallments) * 100);
+  const gone = p.status === "abandonado";
+  return (
+    <li className={`card ${gone ? "opacity-60" : ""}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-3">
+          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-jade-50 font-bold text-jade-800">{p.turnOrder}</span>
+          <div>
+            <p className="font-semibold">{p.name}{isMe && <span className="ml-1 text-sm font-normal text-stone-500">(tú)</span>}</p>
+            <p className="text-xs text-stone-500">{gone ? "Salió de la tanda" : p.status === "completado" ? "Completó sus cuotas" : p.nextPayment ? `Siguiente cuota: ${p.nextPayment.catchUp ? "reposición" : fmtDate(p.nextPayment.dueDate)}` : ""}</p>
+          </div>
+        </div>
+        {gone ? <span className="badge badge-muted">Salió</span> : p.status === "completado" ? <span className="badge badge-ok">Completo</span> : p.overdueCount > 0 ? <span className="badge badge-bad">{p.overdueCount} atrasada(s)</span> : <span className="badge badge-ok">Al corriente</span>}
+      </div>
+      {!gone && <div className="mt-3 flex items-center gap-3"><div className="h-2 flex-1 overflow-hidden rounded-full bg-stone-200"><div className="h-full bg-jade-600" style={{ width: `${pct}%` }} /></div><span className="text-xs text-stone-600">{p.paidInstallments}/{p.totalInstallments}</span></div>}
+      {admin && p.refundOwed ? (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-cempa-100 px-3 py-2 text-sm text-cempa-700">
+          <span>{p.refundPaidAt ? `Reembolso de ${money(p.refundOwed)} devuelto ✓` : `Hay que devolverle ${money(p.refundOwed)}`}</span>
+          {!p.refundPaidAt && <button className="btn-outline btn-sm" onClick={onRefund}>Marcar devuelto</button>}
+        </div>
+      ) : null}
+      {admin && p.status === "activo" && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button disabled={busy} className="btn btn-sm" onClick={() => onCharge("push")}>Cobrar a su celular</button>
+          <button disabled={busy} className="btn-outline btn-sm" onClick={() => onCharge("qr")}>Cobrar con QR</button>
+          {!confirm ? <button className="ml-auto text-sm text-stone-500 underline" onClick={() => setConfirm(true)}>Dar de baja</button> : (
+            <span className="ml-auto flex items-center gap-2 text-sm"><button className="btn-danger" onClick={onAbandon}>Confirmar baja</button><button className="text-stone-500" onClick={() => setConfirm(false)}>No</button></span>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
+function AdminInvite({ tandaId, onAdded }: { tandaId: string; onAdded: (m: string) => void }) {
+  const [phone, setPhone] = useState("");
+  const [invite, setInvite] = useState<{ link: string; code: string } | null>(null);
+  const [name, setName] = useState("");
+  const [directPhone, setDirectPhone] = useState("");
+  const [err, setErr] = useState("");
+  const [copied, setCopied] = useState(false);
+  async function create(e: React.FormEvent) {
+    e.preventDefault(); setErr(""); setCopied(false);
+    const r = await api<{ invitationCode: string }>(`/api/tandas/${tandaId}/invite`, { method: "POST", body: { phone } });
+    if (!r.ok) { setErr(r.data.error ?? "No se pudo crear la invitación."); return; }
+    setInvite({ code: r.data.invitationCode, link: `${window.location.origin}/unirse/${tandaId}?codigo=${encodeURIComponent(r.data.invitationCode)}` });
+  }
+  async function addDirect(e: React.FormEvent) {
+    e.preventDefault(); setErr("");
+    const r = await api<{ status?: string; waitlist?: { position: number } }>(`/api/tandas/${tandaId}/join`, { method: "POST", body: { name, phone: directPhone } });
+    if (!r.ok) { setErr(r.data.error ?? "No se pudo agregar."); return; }
+    onAdded(r.data.status === "waitlisted" ? `${name} quedó en lista de espera (#${r.data.waitlist?.position}).` : `${name} ya está en la tanda.`);
+    setName(""); setDirectPhone("");
+  }
+  const wa = invite ? `https://wa.me/52${phone}?text=${encodeURIComponent(`¡Te invito a mi tanda! Entra aquí con tu celular y paga tus cuotas con CoDi: ${invite.link}`)}` : "";
+  return (
+    <section className="card mt-8">
+      <h2 className="text-xl font-bold">Sumar integrantes</h2>
+      <div className="mt-4 grid gap-6 sm:grid-cols-2">
+        <form onSubmit={create} className="space-y-3">
+          <p className="text-sm font-semibold">Enviar invitación</p>
+          <label className="label">Celular de la persona
+            <input className="input" inputMode="numeric" placeholder="5512345678" value={phone} onChange={(e) => { setPhone(e.target.value.replace(/\D/g, "").slice(0, 10)); setInvite(null); }} required />
+          </label>
+          <button disabled={phone.length !== 10} className="btn btn-sm w-full">Crear enlace de invitación</button>
+          {invite && (
+            <div className="rounded-xl bg-jade-50 p-3 text-sm">
+              <p className="break-all font-mono text-xs text-stone-700">{invite.link}</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <a href={wa} target="_blank" rel="noopener noreferrer" className="btn btn-sm">Enviar por WhatsApp</a>
+                <button type="button" className="btn-outline btn-sm" onClick={() => { void navigator.clipboard.writeText(invite.link).then(() => setCopied(true)); }}>{copied ? "Copiado ✓" : "Copiar"}</button>
+              </div>
+              <p className="mt-2 text-xs text-stone-500">Un solo uso, vence en 7 días y solo funciona con ese celular.</p>
+            </div>
+          )}
+        </form>
+        <form onSubmit={addDirect} className="space-y-3">
+          <p className="text-sm font-semibold">O agrégala tú directamente</p>
+          <label className="label">Nombre<input className="input" value={name} onChange={(e) => setName(e.target.value)} required minLength={2} maxLength={80} /></label>
+          <label className="label">Celular<input className="input" inputMode="numeric" value={directPhone} onChange={(e) => setDirectPhone(e.target.value.replace(/\D/g, "").slice(0, 10))} required /></label>
+          <button disabled={directPhone.length !== 10 || name.length < 2} className="btn-outline btn-sm w-full">Agregar a la tanda</button>
+        </form>
+      </div>
+      {err && <p role="alert" className="alert-err mt-4 text-sm">{err}</p>}
+    </section>
+  );
+}
