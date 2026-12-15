@@ -24,17 +24,21 @@ export function attemptStatus(db: DbShape, attempt: ChargeAttempt) {
   return { attemptId: attempt.id, status: expired ? "expirado" : attempt.status, operationPaid: op?.status === "pagado", expiresAt: attempt.expiresAt, receiptFolio: receipt?.folio ?? null };
 }
 /** Webhook simulado (solo modo demo, con sesión de organizadora): solo puede
- * confirmar cobros y cuotas de esa organizadora. Se busca lo que el aviso
- * confirmaría, por la misma vía que usa la conciliación. */
+ * confirmar cobros y cuotas de esa organizadora. Toda operación que el aviso
+ * podría tocar debe ser suya (el intento referido, el del QR, el de la
+ * transacción y el cobro o cuota con esa transacción): así no importa cuál
+ * elija después la conciliación. */
 export function assertMockWebhookAccess(db: DbShape, actor: Actor, ev: { attemptRef?: string; codiQrId?: string; transactionId: string }): void {
   if (actor.role !== "organizer") throw new HttpError(401, "Autenticación requerida.");
-  const attempt = (ev.attemptRef ? db.chargeAttempts.find((a) => a.id === ev.attemptRef) : undefined)
-    ?? (ev.codiQrId ? db.chargeAttempts.find((a) => a.qrId && a.qrId === ev.codiQrId) : undefined)
-    ?? db.chargeAttempts.find((a) => a.transactionId === ev.transactionId);
-  if (attempt) { findAccessibleAttempt(db, actor, attempt.id); return; }
+  const candidates = [
+    ev.attemptRef ? db.chargeAttempts.find((a) => a.id === ev.attemptRef) : undefined,
+    ev.codiQrId ? db.chargeAttempts.find((a) => a.qrId && a.qrId === ev.codiQrId) : undefined,
+    db.chargeAttempts.find((a) => a.transactionId === ev.transactionId),
+  ].filter((a): a is ChargeAttempt => !!a);
+  for (const a of candidates) findAccessibleAttempt(db, actor, a.id);
   const payment = db.payments.find((p) => p.transactionId === ev.transactionId);
-  if (payment) { if (!ownsTanda(db, actor.subject, payment.tandaId)) throw new HttpError(404, "Cobro no encontrado."); return; }
+  if (payment && !ownsTanda(db, actor.subject, payment.tandaId)) throw new HttpError(404, "Cobro no encontrado.");
   const sale = db.sales.find((s) => s.transactionId === ev.transactionId);
-  if (sale) { if (!ownsSale(db, actor.subject, sale.id)) throw new HttpError(404, "Cobro no encontrado."); return; }
-  throw new HttpError(404, "Cobro no encontrado.");
+  if (sale && !ownsSale(db, actor.subject, sale.id)) throw new HttpError(404, "Cobro no encontrado.");
+  if (!candidates.length && !payment && !sale) throw new HttpError(404, "Cobro no encontrado.");
 }

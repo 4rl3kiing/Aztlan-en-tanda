@@ -14,7 +14,7 @@ Proyecto para el **Hackatón México 2026 de Pey** · Next.js 16 · API de Pey (
 - **La solución:** una app que se instala desde un enlace en cualquier celular. Cada cuota se paga con **CoDi** desde la app del banco, **Pey** la confirma con un aviso firmado y la aplicación lleva la rotación, los atrasos, las entregas y los reembolsos. Nadie persigue a nadie.
 - **Lo que la distingue:** no solo cobra. Está diseñada para **que la tanda se cumpla**: garantía de una cuota, acuerdo digital con huella, historial de puntualidad, reglas de entrega que la app hace cumplir, huella de la cuenta bancaria contra quien regresa con otro chip, bitácora encadenada y un comprobante automático de cada peso que se mueve.
 - **Y para el tianguis:** un modo de cobro con teclado grande (monto → QR en dos toques), calificaciones que solo puede dejar quien pagó y el corte del día listo para imprimir.
-- **Hecha con cuidado:** 127 pruebas automáticas de punta a punta, configuración que se niega a arrancar si falta algo, y una auditoría de seguridad desde varios ángulos antes de la entrega ([ver abajo](#seguridad-y-auditoría)).
+- **Hecha con cuidado:** 163 pruebas automáticas de punta a punta, configuración que se niega a arrancar si falta algo, y una auditoría de seguridad desde varios ángulos antes de la entrega ([ver abajo](#seguridad-y-auditoría)).
 
 ---
 
@@ -51,20 +51,19 @@ Que una tanda se pueda organizar y pagar por completo desde el celular, con la m
 | Cobros CoDi | Solicitud de cobro al celular (push) y QR con imagen, con vencimiento y regeneración |
 | Confirmación de pagos | Webhook de Pey con firma Standard Webhooks, y consulta directa a Pey como respaldo |
 | Integrantes | Acceso con celular y código SMS, invitaciones de un solo uso, lista de espera, salida con reembolso |
-| Organizadora | Panel de tandas, cobro a cada integrante, registro de entregas de la bolsa y de reembolsos |
+| Organizadora | Entra con su celular y un código SMS; ve solo sus tandas, sus puestos y sus cobros. Panel de tandas, cobro a cada integrante, registro de entregas de la bolsa y de reembolsos |
 | Confianza y cumplimiento | Garantía de una cuota, acuerdo digital con huella SHA-256, historial de puntualidad entre tandas, entrega en orden y solo a quien va al corriente, bitácora encadenada |
 | Comprobantes | Comprobante automático de cada cobro, cuota, garantía y entrega de bolsa, con datos de Pey, evidencia y huella SHA-256; imprimible, PDF en el celular, compartible y verificable con enlace firmado; corte del día imprimible |
 | Calificaciones de tianguistas | Solo califica quien pagó por CoDi (enlace firmado por compra, una vez, 7 días); perfil público del puesto con estrellas, ventas cobradas y comentarios; QR del puesto para revisarlo antes de comprar |
 | Antifraude | Huella de la cuenta bancaria que paga (sin guardar la CLABE), alertas por cuenta de otra persona o cuenta ya usada con otro celular, autorización de la organizadora e historial ligado a la cuenta |
 | App instalable | Se instala desde el navegador del celular en Android y iPhone (PWA), con ícono, pantalla completa, barra inferior y accesos directos; sin tiendas de apps |
 | Cobros del tianguis | Modo tianguis con teclado grande (monto → QR en dos toques), cobro al celular, corte del día y aviso de pagos dobles |
-| Operación | PostgreSQL transaccional, configuración que no arranca si falta algo, 127 pruebas automáticas, modo demo sin dinero real (también desde el celular por un enlace HTTPS) |
+| Operación | PostgreSQL transaccional, configuración que no arranca si falta algo, 163 pruebas automáticas, modo demo sin dinero real (también desde el celular por un enlace HTTPS) |
 
 ### Fuera de alcance por ahora
 
 - APK en Play Store y app en App Store: la app instalable ya cubre Android y iPhone; empaquetarla para las tiendas (Capacitor o TWA) no requiere rehacerla.
 - Recordatorios automáticos por SMS o WhatsApp antes de cada vencimiento (la regla de atrasos ya existe; falta el envío).
-- Varias organizadoras con cuentas propias: hoy hay un acceso de organizador para toda la instalación (ver [Siguiente cambio: cuentas de organizadora](#siguiente-cambio-cuentas-de-organizadora)).
 - Entrega de la bolsa por transferencia automática: hoy la organizadora la hace por su cuenta y la registra en la aplicación.
 - Sorteo del orden de turnos: el orden lo define el momento en que cada persona entra.
 - Montos variables, multas por atraso o intereses.
@@ -144,6 +143,7 @@ El mayor riesgo de una tanda no es técnico: es que alguien **reciba la bolsa en
 
 | Función | Dónde | Detalle |
 | --- | --- | --- |
+| Entrar | `/login` | Su celular y un código de 6 dígitos por SMS. Sin contraseñas compartidas: cada organizadora tiene su cuenta y ve solo lo suyo. |
 | Crear una tanda | `/tandas` → Nueva tanda | Nombre, quién organiza, cuota, número de integrantes, frecuencia y primer pago. Muestra cuánto recibirá cada quien. |
 | Panel de tandas | `/tandas` | Por tanda: integrantes, turno en curso y su avance, integrantes atrasados y bolsas listas para entregar. |
 | Rotación | `/tanda/[id]` | Cada turno con quién recibe, fecha límite, cuántos pagaron, monto juntado y estado: próximo, en curso, atrasado, listo para entregar o entregado. |
@@ -214,11 +214,16 @@ npm run demo
 
 Abre http://localhost:3000. Cada arranque de `npm run demo` carga datos de ejemplo nuevos, con fechas relativas a ese día:
 
-- **Organizadora:** entra en `/login` con la contraseña `demo-organizador-2026`. Verás la *Tanda Familia Hernández* (8 personas, $500 por semana, con garantía): turnos 1 y 2 entregados y turno 3 atrasado porque falta Beto, que además trae historial de retrasos de una tanda anterior.
+- **Organizadoras:** cada una entra en `/login` con su celular; en modo demo el código SMS aparece en pantalla. Cada una ve solo lo suyo:
+  - `5512345678` **Rosa Hernández**: *Tanda Familia Hernández* y *Tanda Navidad 2025*.
+  - `5511112222` **Doña Mary**: su puesto del tianguis en `/cobrar`, sin tandas.
+  - `5530303030` **Don Chema**: *Tanda Abarrotes La Esquina*.
+
+  Entra como Rosa y verás la *Tanda Familia Hernández* (8 personas, $500 por semana, con garantía): turnos 1 y 2 entregados y turno 3 atrasado porque falta Beto, que además trae historial de retrasos de una tanda anterior.
 - **Integrante:** entra en `/entrar` con el celular `5555556677` (Lupe), en otra ventana de incógnito. En modo demo el código SMS aparece en pantalla. Lupe todavía no acepta el acuerdo, así que es lo primero que verá.
 - Los pagos se confirman con **"Simular pago (demo)"**, que aplica la misma regla de conciliación que el webhook real.
-- **Antifraude:** abre *Tanda Abarrotes La Esquina*. "Roberto Ramírez" se registró con otro celular, pero pagó su garantía desde la misma cuenta que Beto, quien en la *Tanda Navidad 2025* recibió la bolsa y dejó de pagar. En la *Tanda Familia Hernández*, Paco pagó una cuota desde la cuenta de un familiar. Al pagar una cuota en la demo, el enlace "simular que paga desde la cuenta de un familiar" genera la alerta en vivo.
-- **Modo tianguis:** entra como organizadora y abre `/cobrar`; elige el *Puesto Doña Mary*, que ya trae 17 calificaciones verificadas. Al cobrar, aparece el QR para que el cliente califique.
+- **Antifraude:** entra como Don Chema y abre *Tanda Abarrotes La Esquina*. "Roberto Ramírez" se registró con otro celular, pero pagó su garantía desde la misma cuenta que Beto, quien en la *Tanda Navidad 2025* de Rosa recibió la bolsa y dejó de pagar. Don Chema ve la señal (se fue con la bolsa, su puntualidad), pero no el nombre que le dio Rosa: es de otra organizadora. En la *Tanda Familia Hernández*, Paco pagó una cuota desde la cuenta de un familiar. Al pagar una cuota en la demo, el enlace "simular que paga desde la cuenta de un familiar" genera la alerta en vivo.
+- **Modo tianguis:** entra como Doña Mary y abre `/cobrar`; elige el *Puesto Doña Mary*, que ya trae 17 calificaciones verificadas. Al cobrar, aparece el QR para que el cliente califique.
 
 ### Probarla e instalarla en tu celular
 
@@ -273,12 +278,13 @@ Una tanda es dinero de familias. Por eso la seguridad no se agregó al final: es
 
 ### Cómo está protegida
 
-- **Acceso:** sesiones separadas para la organizadora (contraseña) y para cada integrante (código SMS de 6 dígitos, guardado como hash, válido 5 minutos y con 5 intentos; máximo 10 códigos al día por teléfono, contados en la base). Las invitaciones se guardan como hash, sirven una sola vez y quedan ligadas a un celular.
+- **Acceso:** organizadoras e integrantes entran con su celular y un código SMS de 6 dígitos (guardado como hash, válido 5 minutos y con 5 intentos; máximo 10 códigos al día por teléfono, contados en la base). No hay contraseñas compartidas. La sesión de organizadora y la de integrante son distintas, y solo hay una a la vez. Las invitaciones se guardan como hash, sirven una sola vez y quedan ligadas a un celular.
+- **Aislamiento entre organizadoras:** cada puesto o grupo tiene una dueña (su celular). Cada ruta de organizadora revisa que la tanda, el cobro, el intento de cobro, el comprobante, la alerta, el reembolso o la entrega sea suyo; lo ajeno responde 404, igual que lo que no existe. Dos organizadoras pueden usar el mismo nombre de puesto sin mezclarse. La consulta de puntualidad de un celular solo se hace desde una tanda propia, da números (sin nombres ni tandas) y queda en su bitácora.
 - **Sesiones:** cookies firmadas con HMAC, con prefijo `__Host-`, `HttpOnly`, `Secure` (con HTTPS) y `SameSite=Lax`, y revocables al cerrar sesión.
 - **Pagos:** webhook con firma Standard Webhooks y ventana de 5 minutos; se verifica la cuenta de Pey, el importe, la referencia y el concepto. Cada pago se aplica una sola vez, y un pago doble queda como dinero por devolver, nunca como cuota extra.
 - **Navegador:** política de seguridad de contenido (CSP) con nonce por petición, sin scripts en línea; HSTS en producción; origen verificado en cada cambio; límites de intentos y de tamaño de las peticiones.
 - **Privacidad:** las respuestas nunca incluyen teléfonos completos ni referencias internas de pago. De las cuentas bancarias solo se guarda una huella HMAC, el banco y los últimos 4 dígitos. Cada integrante ve únicamente lo suyo y la rotación de su tanda; los datos de cuenta y las alertas antifraude son solo para la organizadora.
-- **Configuración fail-closed:** en producción la aplicación no arranca sin HTTPS, PostgreSQL, credenciales de Pey, proxy de confianza y secretos propios. Rechaza la contraseña y el secreto de la demo y los de `.env.example`.
+- **Configuración fail-closed:** en producción la aplicación no arranca sin HTTPS, PostgreSQL, credenciales de Pey, proxy de confianza y secretos propios. Rechaza el secreto de la demo y el de `.env.example`.
 - **Cadena de suministro:** 0 vulnerabilidades conocidas en las dependencias de producción (`npm audit`); la integración continua usa acciones fijadas por commit, sin credenciales persistentes y con permisos de solo lectura.
 
 ### La auditoría antes de entregar (12 de diciembre de 2026)
@@ -291,7 +297,7 @@ Se revisó el repositorio como lo haría un juez exigente, desde cinco puntos de
 | Quien entraba de la lista de espera a un turno ya cubierto podía recibir la bolsa debiendo sus cuotas de reposición. | Alta | La bolsa solo se entrega a quien pagó todas sus cuotas hasta ese turno, incluidas las de reposición. |
 | Al salir, el reembolso contaba dos veces la cuota que ya había cubierto la garantía. | Alta | La cuota cubierta con garantía ya no suma al reembolso. |
 | Un integrante podía ver en la bitácora el banco, la terminación de la cuenta y las alertas antifraude de otros. | Media | Esos registros se muestran a los integrantes sin su contenido; la cadena se sigue leyendo completa. |
-| Los valores de ejemplo de `.env.example` se aceptaban como secretos de producción. | Media | Se rechazan, y la contraseña de producción pide 20 caracteres o más. |
+| Los valores de ejemplo de `.env.example` se aceptaban como secretos de producción. | Media | Se rechazan. |
 | Límite de códigos SMS solo en memoria. | Baja | Tope diario por teléfono guardado en la base de datos. |
 | Un vendedor podía pagarse varias compras para subir su calificación. | Baja | Una calificación por cuenta bancaria y puesto cada 30 días. |
 | PostgreSQL: estado sin podar, un teléfono duplicado podía pasar en silencio y un error al crear el esquema no se reintentaba. | Baja | Poda del estado, la transacción se aborta ante un duplicado y el esquema se reintenta. Probado contra PostgreSQL 16. |
@@ -308,18 +314,26 @@ Preferimos decirlo antes de que alguien lo encuentre:
 - Los límites de intentos por IP viven en memoria, por instancia.
 - La demo pública muestra el código SMS en pantalla y usa datos ficticios.
 - Los comprobantes no son documentos fiscales ni sustituyen el CEP de Banxico.
-- **Una organizadora por instalación.** El acceso de organizador es una sola cuenta protegida por `AZTLAN_ADMIN_PASSWORD`: quien tenga esa contraseña entra como la misma organizadora y ve todas las tandas y puestos de la instalación. Funciona para una organizadora o un negocio, pero no para abrir la app al público general. Lo resuelve el siguiente cambio.
 
-### Siguiente cambio: cuentas de organizadora
+### Cuentas de organizadora (14 de diciembre de 2026)
 
-Para que cualquier persona pueda organizar sus propias tandas y cobros en la misma instalación, sin ver las de nadie más:
+Revisando el proyecto antes de entregarlo, 4rl3kiing (CEO de Aztlán) detectó un hueco de diseño: la organizadora entraba con una sola contraseña para toda la instalación. Quien la tuviera veía todas las tandas y todos los puestos, lo que sirve para una sola organizadora pero no para abrir la app al público. Se corrigió antes de entregar:
 
-1. **Cada organizadora entra con su celular y un código SMS**, igual que las integrantes. No hay contraseñas compartidas que se puedan prestar o adivinar.
-2. **Cada tanda y cada puesto tiene una dueña** (`ownerId`). El servidor revisa en cada consulta y en cada acción (ver, cobrar, entregar la bolsa, autorizar alertas, cortes y comprobantes) que quien la pide sea la dueña.
-3. **Pruebas automáticas de aislamiento:** la organizadora A no puede ver, cobrar, entregar ni descargar nada de la organizadora B, como ya ocurre hoy entre integrantes.
-4. La contraseña de administrador queda solo para soporte, con su propio registro en la bitácora, o se retira.
+1. **Cada organizadora entra con su celular y un código SMS**, igual que las integrantes. Se retiró la contraseña compartida (`AZTLAN_ADMIN_PASSWORD`), y una sesión de administrador anterior ya no sirve.
+2. **Cada tanda y cada puesto tiene una dueña** (`ownerPhone`, en `src/lib/ownership.ts`). Las rutas de tandas, cobros, intentos, comprobantes, alertas, garantías, entregas, reembolsos, invitaciones, bitácora, puestos y el webhook simulado revisan que lo pedido sea de quien lo pide.
+3. **Pruebas automáticas de aislamiento:** una segunda organizadora intenta 19 acciones sobre lo de la primera (ver, cobrar, simular pagos, entregar la bolsa, resolver alertas, ver comprobantes, marcar reembolsos…) y todas responden 404; también se prueba con sesiones firmadas en modo real. Además, el mismo nombre de puesto en dos organizadoras no se mezcla, y entrar como integrante cierra la sesión de organizadora.
 
-Este cambio se dejó fuera de la versión del hackatón a propósito: tocar la autenticación con prisa es justo lo que abre el problema que se quiere evitar.
+Lo que sí se comparte entre organizadoras, a propósito, es la protección antifraude, y solo la señal: si una cuenta bancaria ya se usó con otro celular, la alerta muestra la puntualidad de ese historial y si se fue con la bolsa, pero no su nombre si viene de otra organizadora (ni teléfonos ni cuentas). La puntualidad de un celular se consulta antes de invitarlo, desde una tanda propia y dejando registro.
+
+Una segunda revisión independiente buscó cómo abusar de las cuentas abiertas al público y encontró tres huecos, que se cerraron con su prueba:
+
+| Hallazgo | Corrección |
+| --- | --- |
+| Una organizadora podía agregar el celular de cualquier persona a una tanda falsa con fecha vieja y llenarla de "atrasos", ensuciando su puntualidad ante las demás. | La puntualidad solo cuenta tandas que la persona aceptó con su celular verificado. |
+| Al agregar a alguien sin su permiso, la organizadora veía su historial en otras tandas sin límite ni registro. | El historial de cada integrante solo se muestra cuando ya aceptó entrar a esa tanda. |
+| En modo demo, el aviso de pago simulado aceptaba una cuenta bancaria inventada, con la que se podían ligar historiales ajenos. | El aviso simulado ya no acepta cuenta ni clave de rastreo; las alertas no muestran nombres de otra organizadora, y la bitácora de una tanda ya no deja ver cuánta actividad tienen las demás. |
+
+Si se traen datos de antes de este cambio (puestos y tandas sin dueña), `AZTLAN_LEGACY_OWNER_PHONE` se los asigna a un celular.
 
 ## Pruebas
 
@@ -329,13 +343,13 @@ npm run build
 npm test
 ```
 
-127 verificaciones de punta a punta: cobros, idempotencia, pagos dobles, webhook con el formato exacto de la documentación de Pey (`datePaid` en segundos, `codiQrId`, prefijo `(dev)` del sandbox), código SMS, invitaciones, acuerdo digital, garantía, reglas de entrega, bitácora (incluida una alterada a propósito, que se detecta), huella de cuenta y alertas antifraude (incluido un webhook real con la misma CLABE desde dos celulares), calificaciones verificadas (enlace firmado, una por compra, sin pagar no se califica), comprobantes (integridad, acceso, enlace firmado y clave de rastreo del aviso real de Pey), permisos entre integrantes (incluida la bitácora sin datos de cuenta de otros), rotación, salida con reposición y reembolso, entrega de la bolsa bloqueada a quien entra de la lista de espera sin pagar sus reposiciones, app instalable (manifest e íconos) y configuración fail-closed, incluido el modo de demo pública. Corren en GitHub Actions en cada cambio. El adaptador de PostgreSQL también se probó contra PostgreSQL 16.
+163 verificaciones de punta a punta: cobros, idempotencia, pagos dobles, webhook con el formato exacto de la documentación de Pey (`datePaid` en segundos, `codiQrId`, prefijo `(dev)` del sandbox), código SMS, invitaciones, acuerdo digital, garantía, reglas de entrega, bitácora (incluida una alterada a propósito, que se detecta), huella de cuenta y alertas antifraude (incluido un webhook real con la misma CLABE desde dos celulares), calificaciones verificadas (enlace firmado, una por compra, sin pagar no se califica), comprobantes (integridad, acceso, enlace firmado y clave de rastreo del aviso real de Pey), permisos entre integrantes (incluida la bitácora sin datos de cuenta de otros), aislamiento entre organizadoras (19 acciones sobre lo ajeno, todas rechazadas), rotación, salida con reposición y reembolso, entrega de la bolsa bloqueada a quien entra de la lista de espera sin pagar sus reposiciones, app instalable (manifest e íconos) y configuración fail-closed, incluido el modo de demo pública. Corren en GitHub Actions en cada cambio. El adaptador de PostgreSQL también se probó contra PostgreSQL 16.
 
 ## Pasar a producción
 
 1. **PostgreSQL:** crear la base, definir `DATABASE_URL` y `DATABASE_SSL=1`, y aplicar `migrations/001_init.sql`.
 2. **Pey:** `PEY_MOCK=0`, `PEY_API_KEY`, `PEY_API_KEY_ID` y `PEY_WEBHOOK_SECRET`; registrar `https://<tu-dominio>/api/webhooks/pey` y hacer una prueba de $1.
-3. **Secretos propios:** `AZTLAN_ADMIN_PASSWORD` (20+ caracteres) y `AZTLAN_SESSION_SECRET` (32+) generados para ti; la aplicación rechaza los valores de la demo y de `.env.example`.
+3. **Secreto propio:** `AZTLAN_SESSION_SECRET` (32+ caracteres) generado para ti; la aplicación rechaza los valores de la demo y de `.env.example`. Las organizadoras entran con su celular, así que el SMS del paso 5 es indispensable.
 4. **Hosting HTTPS** detrás de un proxy, con `APP_URL` y `AZTLAN_TRUST_PROXY=1` (más `AZTLAN_PROXY_HOPS` si hay varios proxies).
 5. **SMS:** `AZTLAN_OTP_DELIVERY=webhook` con `AZTLAN_OTP_WEBHOOK_URL` y `AZTLAN_OTP_WEBHOOK_SECRET`. La aplicación manda `{ phone, code }` firmado con HMAC en el encabezado `X-Aztlan-Signature`.
 
@@ -345,7 +359,7 @@ Todas las variables están explicadas en `.env.example`.
 
 **Aztlan en Tanda** se hizo entre dos:
 
-- **4rl3kiing** (CEO y director general de Aztlán): la idea, la visión del producto y cada decisión importante. Fue quien pidió que la app viviera en el celular de la gente del tianguis y no en una computadora, que una cuenta bancaria delatara a quien regresa con otro chip, que los compradores pudieran confiar en un puesto antes de comprar, que cada cobro dejara un comprobante y que el proyecto se auditara desde todos los ángulos antes de llegar a los jueces.
+- **4rl3kiing** (CEO y director general de Aztlán): la idea, la visión del producto y cada decisión importante. Fue quien pidió que la app viviera en el celular de la gente del tianguis y no en una computadora, que una cuenta bancaria delatara a quien regresa con otro chip, que los compradores pudieran confiar en un puesto antes de comprar, que cada cobro dejara un comprobante, que cada organizadora tuviera su propia cuenta en lugar de una contraseña compartida, y que el proyecto se auditara desde todos los ángulos antes de llegar a los jueces.
 - **Claude** (Anthropic): diseño técnico, programación, pruebas, auditoría de seguridad y documentación, a partir de esas ideas.
 
 Hecho en México para el Hackatón México 2026 de Pey.

@@ -47,8 +47,10 @@ export async function POST(req: Request) {
       return applyPayment(db, {
       type: type as PaymentEventType, transactionId, codiQrId, attemptRef, amount: body.amount, numRef: body.numRef, concept: body.concept, webhookId,
       // Huella de la cuenta que paga (metadata.clabe): nunca se guarda la CLABE completa.
-      payerAccount: payerAccountFromMetadata(meta),
-      trackingKey: typeof meta.trackingKey === "string" && meta.trackingKey.length <= 40 ? meta.trackingKey : null,
+      // En modo demo el cuerpo lo escribe la organizadora: no se aceptan una
+      // cuenta ni una clave de rastreo inventadas (ligarían historiales ajenos).
+      payerAccount: mock ? null : payerAccountFromMetadata(meta),
+      trackingKey: !mock && typeof meta.trackingKey === "string" && meta.trackingKey.length <= 40 ? meta.trackingKey : null,
       datePaid: body.datePaid ?? body.date_paid, verifiedBy: mock ? "demo" : "webhook",
     }, { checkAmount: !mock, checkRefs: !mock });
     });

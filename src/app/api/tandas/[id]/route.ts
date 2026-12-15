@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getTandaDetail, isOverdue, paidCount, readDb, reliability, termsHashFor, termsText, turnDueDate } from "@/lib/db";
+import { consented, getTandaDetail, isOverdue, paidCount, readDb, reliability, termsHashFor, termsText, turnDueDate } from "@/lib/db";
 import { verifyAudit } from "@/lib/audit";
 import { requireActor } from "@/lib/auth";
 import { participantDto, paymentDto, refundDto, tandaDto, vendorDto } from "@/lib/dto";
@@ -26,7 +26,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       return {
         ...participantDto(p), paidInstallments: paidCount(db, p.id), totalInstallments: tanda.installments,
         guarantee, termsAccepted: !!p.termsAcceptedAt,
-        ...(isAdmin ? { reliability: reliability(db, p.phone), termsAcceptedAt: p.termsAcceptedAt ?? null, account: p.account ? { bank: p.account.bank, last4: p.account.last4 } : null } : {}),
+        // El historial en otras tandas solo se muestra de quien ya aceptó entrar a
+        // esta: agregar un celular sin su permiso no revela nada de esa persona.
+        ...(isAdmin ? { reliability: consented(p) ? reliability(db, p.phone) : null, termsAcceptedAt: p.termsAcceptedAt ?? null, account: p.account ? { bank: p.account.bank, last4: p.account.last4 } : null } : {}),
         overdueCount: p.status === "activo" ? pending.filter((x) => isOverdue(tanda, x)).length : 0,
         nextPayment: next && p.status === "activo" ? { installmentNumber: next.installmentNumber, amount: next.amount, dueDate: turnDueDate(tanda, next.installmentNumber), catchUp: !!next.catchUp } : null,
         ...(isAdmin && p.refundOwed ? { refundOwed: p.refundOwed, refundPaidAt: p.refundPaidAt ?? null } : {}),
@@ -45,7 +47,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const myTerms = mine ? { text: termsText(tanda, mine.turnOrder), hash: termsHashFor(tanda, mine.turnOrder), acceptedAt: mine.termsAcceptedAt ?? null } : null;
     return NextResponse.json({
       role: auth.actor.role, myParticipantId: mine?.id ?? null, myTerms, receipts,
-      audit: { valid: integrity.valid, head: integrity.head.slice(0, 16), entries: db.auditLog.filter((e) => e.tandaId === id).length },
+      audit: { valid: integrity.valid, head: (db.auditLog.filter((e) => e.tandaId === id).at(-1)?.hash ?? "").slice(0, 16), entries: db.auditLog.filter((e) => e.tandaId === id).length },
       tanda: tandaDto(tanda), vendor: vendorDto(detail.vendor), participants, payments: detail.payments.map(paymentDto), waitlist, turns: detail.turns,
       ...(duplicateRefunds ? { duplicateRefunds } : {}),
       ...(accountAlerts ? { accountAlerts } : {}),

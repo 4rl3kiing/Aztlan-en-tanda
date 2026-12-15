@@ -28,6 +28,11 @@ export function normalizeDb(raw: Partial<DbShape>): DbShape {
   db.otpChallenges = db.otpChallenges.filter((c) => !c.consumedAt && new Date(c.expiresAt).getTime() > now);
   db.invitations = db.invitations.filter((c) => !c.consumedAt && new Date(c.expiresAt).getTime() > now);
   if (db.processedWebhooks.length > 20000) db.processedWebhooks = db.processedWebhooks.slice(-20000);
+  // Datos de antes de las cuentas de organizadora: sus puestos y tandas no
+  // tienen dueña y nadie los ve. AZTLAN_LEGACY_OWNER_PHONE se los asigna a un
+  // celular (una sola vez, al primer guardado).
+  const legacy = process.env.AZTLAN_LEGACY_OWNER_PHONE ?? "";
+  if (/^\d{10}$/.test(legacy)) for (const v of db.vendors) if (!v.ownerPhone) v.ownerPhone = legacy;
   return db;
 }
 /** Organizadoras de la demo: cada una entra con su celular y ve solo lo suyo.
@@ -404,11 +409,13 @@ export function termsHashFor(tanda: Tanda, turnOrder: number): string {
 
 /** Puntualidad de un celular en todas las tandas: cuotas pagadas a tiempo,
  * tarde, atrasadas hoy y garantías usadas. Solo la ve la organizadora. */
+/** Integrante que aceptó el acuerdo de su tanda con su sesión verificada por SMS. */
+export const consented = (p: Participant): boolean => !!p.termsAcceptedAt;
 /** Celulares ligados a uno por compartir una cuenta bancaria (huella), incluido él mismo. */
 export function linkedPhones(db: DbShape, phone: string): Set<string> {
   const fpsOf = (ph: string) => {
     const fps = new Set<string>();
-    for (const p of db.participants.filter((x) => x.phone === ph)) {
+    for (const p of db.participants.filter((x) => x.phone === ph && consented(x))) {
       if (p.account) fps.add(p.account.fp);
       for (const pay of db.payments) if (pay.participantId === p.id && pay.payerAccount) fps.add(pay.payerAccount.fp);
     }
@@ -418,7 +425,7 @@ export function linkedPhones(db: DbShape, phone: string): Set<string> {
   const phones = new Set([phone]);
   if (mineFps.size === 0) return phones;
   for (const p of db.participants) {
-    if (phones.has(p.phone)) continue;
+    if (phones.has(p.phone) || !consented(p)) continue;
     const theirs = fpsOf(p.phone);
     for (const fp of theirs) if (mineFps.has(fp)) { phones.add(p.phone); break; }
   }
@@ -429,7 +436,10 @@ export function reliability(db: DbShape, phone: string, today = todayMx(), merge
   // Con merge, el historial incluye a los celulares que comparten cuenta: cambiar
   // de chip no borra un mal historial.
   const phones = merge ? linkedPhones(db, phone) : new Set([phone]);
-  const mine = db.participants.filter((p) => phones.has(p.phone));
+  // Solo cuentan las tandas que esa persona aceptó con su celular verificado:
+  // con cuentas abiertas al público, nadie puede inventarle a otro un mal
+  // historial agregándolo sin su permiso a una tanda falsa.
+  const mine = db.participants.filter((p) => phones.has(p.phone) && consented(p));
   let onTime = 0, late = 0, overdueNow = 0, guaranteesUsed = 0, completed = 0;
   for (const p of mine) {
     const tanda = db.tandas.find((t) => t.id === p.tandaId);

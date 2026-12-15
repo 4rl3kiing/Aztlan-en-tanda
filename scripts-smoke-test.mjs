@@ -373,6 +373,15 @@ try {
   check("El cobro de B no aparece en el corte de A", aCorte.status === 200 && !aCorte.data.sales.some((x) => x.id === bSale.data.sale.id));
   const aSeesB = await request("GET", `/api/cobros/${bSale.data.sale.id}`, undefined, cookie);
   check("A tampoco ve lo de B", aSeesB.status === 404);
+  // Nadie puede inventarle a otro un mal historial: agregar un celular sin su
+  // permiso a una tanda vieja no cuenta en su puntualidad ni la revela.
+  const repBefore = (await request("GET", `/api/reputation?phone=5599998877&tandaId=${tanda2.data.tanda.id}`, undefined, cookie)).data.reliability;
+  const fake = await request("POST", "/api/tandas", { organizerName: "Falsa", groupName: "Tanda Falsa", amountPerTurn: 100, members: 20, cadence: "semanal", startDate: "2020-01-06" }, cookieB);
+  const fakeAdd = await request("POST", `/api/tandas/${fake.data.tanda.id}/join`, { name: "Víctima", phone: "5599998877" }, cookieB);
+  const fakeDetail = await request("GET", `/api/tandas/${fake.data.tanda.id}`, undefined, cookieB);
+  const repAfter = (await request("GET", `/api/reputation?phone=5599998877&tandaId=${tanda2.data.tanda.id}`, undefined, cookie)).data.reliability;
+  check("Agregar a alguien sin su permiso no le ensucia la puntualidad", fakeAdd.status === 201 && JSON.stringify(repBefore) === JSON.stringify(repAfter) && repAfter.overdueNow === 0);
+  check("Ni revela su historial a quien lo agregó", fakeDetail.data.participants?.find((p) => p.name === "Víctima")?.reliability === null);
   // Una sesión a la vez: entrar como integrante cierra la de organizadora.
   const swap = await otpLogin(ORG_B, "participant");
   check("Entrar como integrante borra la sesión de organizadora", swap.status === 200 && (swap.response.headers.getSetCookie?.() ?? []).some((c) => /^aztlan_session=;/.test(c) && /Max-Age=0/i.test(c)));

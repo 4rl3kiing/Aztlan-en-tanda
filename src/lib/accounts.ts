@@ -52,7 +52,11 @@ export function recordPayerAccount(db: DbShape, tanda: Tanda, participant: Parti
     const linked = [...others.values()].map((ps) => {
       const r = reliability(db, ps[0].phone, undefined, false);
       const leftWithPot = ps.some((p) => db.payouts.some((o) => o.participantId === p.id) && db.payments.some((x) => x.participantId === p.id && x.status === "pendiente" && x.installmentNumber >= 1 && x.installmentNumber < tandaOf(db, p).installments + 1 && dueBefore(db, p, x)));
-      return { name: ps[ps.length - 1].name, tandas: r.tandas, pct: r.pct, level: r.level, leftWithPot };
+      // El nombre solo si esa persona está en tandas de la misma organizadora:
+      // de otra organizadora se comparte la señal (puntualidad, si se fue con la
+      // bolsa), nunca el nombre que le dio otra persona.
+      const sameOwner = ps.some((p) => ownerOf(db, p.tandaId) === ownerOf(db, tanda.id));
+      return { name: sameOwner ? ps[ps.length - 1].name : "Integrante de otra organizadora", tandas: r.tandas, pct: r.pct, level: r.level, leftWithPot };
     });
     db.accountAlerts.push({ id: uid("alr"), tandaId: tanda.id, participantId: participant.id, kind: "cuenta_compartida", account: acct, linked, createdAt: at, status: "pendiente", resolvedAt: null, note: null });
     appendAudit(db, tanda.id, "alerta_cuenta", `Alerta: la cuenta ${acct.bank} ••${acct.last4} con la que pagó ${participant.name} ya se usó con otro celular (${linked.map((l) => l.name).join(", ")})`, { integrante: participant.name, banco: acct.bank, terminacion: acct.last4, tipo: "cuenta_compartida" }, at);
@@ -64,6 +68,10 @@ export function recordPayerAccount(db: DbShape, tanda: Tanda, participant: Parti
     db.accountAlerts.push({ id: uid("alr"), tandaId: tanda.id, participantId: participant.id, kind: "cuenta_distinta", account: acct, linked: [], createdAt: at, status: "pendiente", resolvedAt: null, note: null });
     appendAudit(db, tanda.id, "alerta_cuenta", `Alerta: ${participant.name} pagó desde otra cuenta (${acct.bank} ••${acct.last4}); la suya es ${participant.account.bank} ••${participant.account.last4}`, { integrante: participant.name, banco: acct.bank, terminacion: acct.last4, tipo: "cuenta_distinta" }, at);
   }
+}
+function ownerOf(db: DbShape, tandaId: string): string | null {
+  const t = db.tandas.find((x) => x.id === tandaId);
+  return db.vendors.find((v) => v.id === t?.vendorId)?.ownerPhone ?? null;
 }
 function tandaOf(db: DbShape, p: Participant): Tanda { return db.tandas.find((t) => t.id === p.tandaId)!; }
 function dueBefore(db: DbShape, p: Participant, x: Payment): boolean {
