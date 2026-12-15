@@ -8,6 +8,6 @@ export async function GET(req: Request) {
     const auth = await requireActor(req);
     if ("denied" in auth) return NextResponse.json({ role: null, demo: isMockMode() });
     const a = auth.actor;
-    return NextResponse.json({ role: a.role, demo: isMockMode(), ...(a.role === "participant" ? { phone: `${a.subject.slice(0, 2)}******${a.subject.slice(-2)}` } : {}) });
+    return NextResponse.json({ role: a.role, demo: isMockMode(), phone: `${a.subject.slice(0, 2)}******${a.subject.slice(-2)}` });
   });
 }

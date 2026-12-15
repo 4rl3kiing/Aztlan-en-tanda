@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { withDbLock } from "@/lib/db";
-import { requireAdmin } from "@/lib/auth";
+import { requireOrganizer } from "@/lib/auth";
 import { reserveAttempt, callPey, finalizeAttempt, failAttempt, chargeView } from "@/lib/charges";
 import { saleDto } from "@/lib/dto";
+import { requireOwnedSale } from "@/lib/ownership";
 import { handle, readJson, requireRate, clientIp, HttpError } from "@/lib/http";
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return handle(async () => {
-    const denied = await requireAdmin(req); if (denied) return denied;
+    const org = await requireOrganizer(req); if ("denied" in org) return org.denied;
     requireRate(`pay-sale:${clientIp(req)}`, 30, 60_000);
     const { id } = await params;
     const body = await readJson(req);
@@ -15,8 +16,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (method === "push" && !/^\d{10}$/.test(phone)) throw new HttpError(400, "Para el cobro por push se requiere un teléfono de 10 dígitos.");
     // Fase 1: reservar dentro de la transacción (sin HTTP externo).
     const reserved = await withDbLock((db) => {
-      const sale = db.sales.find((s) => s.id === id);
-      if (!sale) throw new HttpError(404, "Cobro no encontrado.");
+      const sale = requireOwnedSale(db, org.phone, id);
       if (sale.status === "pagado") throw new HttpError(409, "Este cobro ya está pagado.");
       const attempt = reserveAttempt(db, { kind: "cobro", operationId: sale.id, method, amount: sale.amount, numRef: sale.numRef, concept: sale.description, phone: method === "push" ? phone : undefined });
       sale.activeAttemptId = attempt.id; sale.chargeMethod = method;

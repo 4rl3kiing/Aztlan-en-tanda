@@ -23,7 +23,6 @@ if (pubIndex >= 0) {
 const dir = path.join(os.tmpdir(), "aztlan-en-tanda-demo");
 rmSync(dir, { recursive: true, force: true });
 mkdirSync(dir, { recursive: true });
-const password = "demo-organizador-2026";
 const appUrl = publicUrl ? publicUrl.replace(/\/+$/, "") : `http://localhost:${port}`;
 const env = {
   ...process.env,
@@ -32,7 +31,6 @@ const env = {
   APP_URL: appUrl,
   AZTLAN_SEED_DEMO: "1",
   AZTLAN_OTP_DELIVERY: "demo",
-  AZTLAN_ADMIN_PASSWORD: password,
   AZTLAN_SESSION_SECRET: "demo-local-session-secret-no-usar-en-produccion",
   AZTLAN_DB_PATH: path.join(dir, "db.json"),
   AZTLAN_CHARGE_EXPIRATION_SECONDS: "900",
@@ -44,9 +42,12 @@ console.log(`
   Aztlan en Tanda · demo (cobros simulados, sin dinero real)
   ────────────────────────────────────────────────────────────────
   Abre:           ${appUrl}${publicUrl ? "   (usa esta misma URL en el celular y en la compu)" : ""}
-  Organizador:    /login  · contraseña: ${password}
-  Modo tianguis:  /cobrar
-  Integrante:     /entrar · celular 5555556677 (Lupe); el código aparece en pantalla
+  Organizadoras:  /login  · entran con su celular; en la demo el código aparece en pantalla
+                    5512345678  Rosa Hernández (Tanda Familia Hernández)
+                    5511112222  Doña Mary (modo tianguis, /cobrar)
+                    5530303030  Don Chema (Tanda Abarrotes La Esquina)
+                  Cada una ve solo lo suyo.
+  Integrante:     /entrar · celular 5555556677 (Lupe)
   Datos nuevos cada vez que arrancas este comando.${publicUrl ? "\n  En el celular toca \"Instalar\" (Android) o Compartir → \"Agregar a inicio\" (iPhone)." : ""}
 `);
 const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "-p", String(port)], { env, stdio: "inherit" });

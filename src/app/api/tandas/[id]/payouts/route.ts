@@ -4,13 +4,14 @@ import { appendAudit } from "@/lib/audit";
 import { pendingAlerts } from "@/lib/accounts";
 import { createReceipt } from "@/lib/receipts";
 import { isMockMode } from "@/lib/pey";
-import { requireAdmin } from "@/lib/auth";
+import { requireOwnedTanda } from "@/lib/ownership";
+import { requireOrganizer } from "@/lib/auth";
 import { handle, readJson, requireRate, clientIp, strictInt, HttpError } from "@/lib/http";
 const METHODS = ["transferencia", "efectivo", "codi"] as const;
 /** Registrar la entrega de la bolsa de un turno completo a quien le toca. */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return handle(async () => {
-    const denied = await requireAdmin(req); if (denied) return denied;
+    const org = await requireOrganizer(req); if ("denied" in org) return org.denied;
     requireRate(`payout:${clientIp(req)}`, 30, 60_000);
     const { id } = await params;
     const body = await readJson(req, 4096);
@@ -21,6 +22,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       throw new HttpError(400, "Turno, forma de entrega (transferencia, efectivo o codi) y referencia de hasta 80 caracteres.");
     }
     const payout = await withDbLock((db) => {
+      requireOwnedTanda(db, org.phone, id);
       const detail = getTandaDetail(db, id);
       if (!detail) throw new HttpError(404, "Tanda no encontrada.");
       const status = turnStatuses(db, detail.tanda).find((t) => t.turn === turn);

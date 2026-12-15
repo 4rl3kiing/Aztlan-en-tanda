@@ -2,8 +2,9 @@
 import { useState } from "react";
 import { api } from "@/lib/ui";
 
-/** Acceso del participante: celular → código de 6 dígitos por SMS. */
-export function PhoneLogin({ onDone, title = "Entra con tu celular" }: { onDone: () => void; title?: string }) {
+/** Acceso con celular → código de 6 dígitos por SMS. Integrantes (por defecto)
+ * u organizadoras (as="organizer"): mismo código, sesiones distintas. */
+export function PhoneLogin({ onDone, title = "Entra con tu celular", as = "participant" }: { onDone: () => void; title?: string; as?: "participant" | "organizer" }) {
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
   const [step, setStep] = useState<"phone" | "code">("phone");
@@ -19,7 +20,7 @@ export function PhoneLogin({ onDone, title = "Entra con tu celular" }: { onDone:
   }
   async function verify(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError("");
-    const r = await api("/api/auth/participant/verify-otp", { method: "POST", body: { phone, code } });
+    const r = await api(as === "organizer" ? "/api/auth/organizer/verify-otp" : "/api/auth/participant/verify-otp", { method: "POST", body: { phone, code } });
     setBusy(false);
     if (!r.ok) { setError(r.data.error ?? "Código incorrecto."); return; }
     onDone();

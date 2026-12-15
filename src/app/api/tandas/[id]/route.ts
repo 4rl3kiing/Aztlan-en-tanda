@@ -4,6 +4,7 @@ import { verifyAudit } from "@/lib/audit";
 import { requireActor } from "@/lib/auth";
 import { participantDto, paymentDto, refundDto, tandaDto, vendorDto } from "@/lib/dto";
 import { handle, HttpError } from "@/lib/http";
+import { ownsTanda } from "@/lib/ownership";
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return handle(async () => {
     const auth = await requireActor(req);
@@ -12,7 +13,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const db = await readDb();
     const detail = getTandaDetail(db, id);
     if (!detail) throw new HttpError(404, "Tanda no encontrada.");
-    const isAdmin = auth.actor.role === "admin";
+    // La organizadora solo ve sus propias tandas; la integrante, las suyas.
+    const isAdmin = auth.actor.role === "organizer" && ownsTanda(db, auth.actor.subject, id);
     const mine = auth.actor.role === "participant" ? detail.participants.find((p) => p.phone === auth.actor.subject && p.status !== "abandonado") : undefined;
     if (!isAdmin && !mine) throw new HttpError(404, "Tanda no encontrada.");
     const tanda = detail.tanda;

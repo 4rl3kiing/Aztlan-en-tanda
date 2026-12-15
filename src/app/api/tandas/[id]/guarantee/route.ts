@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { isOverdue, updateTandaStatus, withDbLock } from "@/lib/db";
-import { requireAdmin } from "@/lib/auth";
+import { requireOwnedTanda } from "@/lib/ownership";
+import { requireOrganizer } from "@/lib/auth";
 import { appendAudit } from "@/lib/audit";
 import { completeIfDone } from "@/lib/payments";
 import { createReceipt } from "@/lib/receipts";
@@ -10,13 +11,13 @@ import { handle, readJson, requireRate, clientIp, HttpError } from "@/lib/http";
  * que el turno no se detenga. La garantía se consume y queda en su historial. */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return handle(async () => {
-    const denied = await requireAdmin(req); if (denied) return denied;
+    const org = await requireOrganizer(req); if ("denied" in org) return org.denied;
     requireRate(`guarantee:${clientIp(req)}`, 20, 60_000);
     const { id } = await params;
     const body = await readJson(req, 2048);
     const participantId = String(body.participantId ?? "");
     const result = await withDbLock((db) => {
-      const tanda = db.tandas.find((t) => t.id === id);
+      const tanda = requireOwnedTanda(db, org.phone, id, "Integrante no encontrado.");
       const p = db.participants.find((x) => x.id === participantId && x.tandaId === id);
       if (!tanda || !p) throw new HttpError(404, "Integrante no encontrado.");
       if (!tanda.guaranteeEnabled) throw new HttpError(409, "Esta tanda no pide garantía.");

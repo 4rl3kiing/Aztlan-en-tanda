@@ -10,6 +10,7 @@ import { readPostgresState, withPostgresState } from "./postgres";
 import { appendAudit } from "./audit";
 import { demoClabe, payerAccountFromClabe, recordPayerAccount } from "./accounts";
 import { createReceipt } from "./receipts";
+import { ownVendor } from "./ownership";
 
 const DB_PATH = process.env.AZTLAN_DB_PATH ?? path.join(process.cwd(), "data", "db.json");
 export const uid = (prefix: string) => `${prefix}_${crypto.randomUUID()}`;
@@ -29,6 +30,10 @@ export function normalizeDb(raw: Partial<DbShape>): DbShape {
   if (db.processedWebhooks.length > 20000) db.processedWebhooks = db.processedWebhooks.slice(-20000);
   return db;
 }
+/** Organizadoras de la demo: cada una entra con su celular y ve solo lo suyo.
+ * Rosa organiza la Tanda Familia Hernández (y es integrante de ella), Doña Mary
+ * cobra en su puesto del tianguis y Don Chema organiza la de los abarrotes. */
+export const DEMO_ORGANIZERS = { rosa: "5512345678", mary: "5511112222", chema: "5530303030" } as const;
 /** Datos de demo (solo AZTLAN_SEED_DEMO=1 con PEY_MOCK=1 y APP_URL local).
  * Fechas relativas a hoy para que la demo siempre se vea al día:
  * Tanda Familia Hernández, 8 personas, $500 semanales, empezó hace 3 semanas.
@@ -43,9 +48,9 @@ function seed(db: DbShape): DbShape {
   const organizerId = uid("ven");
   const officeId = uid("ven");
   db.vendors.push(
-    { id: vendorId, name: "Doña Mary", stallName: "Puesto Doña Mary · Tianguis de Coyoacán", createdAt: iso(30) },
-    { id: organizerId, name: "Rosa Hernández", stallName: "Tanda Familia Hernández", createdAt: iso(30) },
-    { id: officeId, name: "Don Chema", stallName: "Tanda Abarrotes La Esquina", createdAt: iso(2) },
+    { id: vendorId, name: "Doña Mary", stallName: "Puesto Doña Mary · Tianguis de Coyoacán", ownerPhone: DEMO_ORGANIZERS.mary, createdAt: iso(30) },
+    { id: organizerId, name: "Rosa Hernández", stallName: "Tanda Familia Hernández", ownerPhone: DEMO_ORGANIZERS.rosa, createdAt: iso(30) },
+    { id: officeId, name: "Don Chema", stallName: "Tanda Abarrotes La Esquina", ownerPhone: DEMO_ORGANIZERS.chema, createdAt: iso(2) },
   );
 
   // PARTE 1 — Cobros del día
@@ -284,6 +289,7 @@ export async function withDbLock<T>(operation: (db: DbShape) => Promise<T> | T):
 export function createSale(
   db: DbShape,
   input: {
+    ownerPhone: string;
     vendorName: string;
     stallName: string;
     description: string;
@@ -291,16 +297,7 @@ export function createSale(
   },
 ): Sale {
   const now = new Date().toISOString();
-  let vendor = db.vendors.find((v) => v.stallName === input.stallName);
-  if (!vendor) {
-    vendor = {
-      id: uid("ven"),
-      name: input.vendorName,
-      stallName: input.stallName,
-      createdAt: now,
-    };
-    db.vendors.push(vendor);
-  }
+  const vendor = ownVendor(db, input.ownerPhone, input.vendorName, input.stallName, () => uid("ven"));
   const sale: Sale = {
     id: uid("sal"),
     vendorId: vendor.id,
@@ -317,9 +314,9 @@ export function createSale(
 }
 
 /** Conciliación del día: cobros creados ese día, pagados vs. pendientes. */
-export function conciliationFor(db: DbShape, date: string): Conciliation {
+export function conciliationFor(db: DbShape, date: string, vendorIds: Set<string>): Conciliation {
   const daySales = db.sales.filter(
-    (s) => mxDate(s.createdAt) === date,
+    (s) => vendorIds.has(s.vendorId) && mxDate(s.createdAt) === date,
   );
   const paid = daySales.filter((s) => s.status === "pagado");
   const pending = daySales.filter((s) => s.status === "pendiente");
@@ -635,6 +632,7 @@ export function addToWaitlist(
 export function createTanda(
   db: DbShape,
   input: {
+    ownerPhone: string;
     organizerName: string;
     groupName: string;
     amountPerTurn: number;
@@ -645,16 +643,7 @@ export function createTanda(
   },
 ): Tanda {
   const now = new Date().toISOString();
-  let vendor = db.vendors.find((v) => v.stallName === input.groupName);
-  if (!vendor) {
-    vendor = {
-      id: uid("ven"),
-      name: input.organizerName,
-      stallName: input.groupName,
-      createdAt: now,
-    };
-    db.vendors.push(vendor);
-  }
+  const vendor = ownVendor(db, input.ownerPhone, input.organizerName, input.groupName, () => uid("ven"));
   const tanda: Tanda = {
     id: uid("tnd"),
     kind: "familiar",

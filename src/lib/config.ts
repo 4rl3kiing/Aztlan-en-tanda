@@ -27,11 +27,11 @@ export function jsonDemoAllowed(): boolean {
   if (process.env.AZTLAN_ALLOW_JSON_DEMO === "1") return true;
   return isDemoEnvironment();
 }
-const KNOWN_DEMO_VALUES = new Set(["demo-organizador-2026", "demo-local-session-secret-no-usar-en-produccion", "cambia-esta-contrasena-larga", "cambia-este-secreto-aleatorio-de-32-o-mas"]);
+// Secretos públicos (README, scripts-demo.mjs, .env.example): nunca en producción.
+const KNOWN_DEMO_VALUES = new Set(["demo-local-session-secret-no-usar-en-produccion", "cambia-este-secreto-aleatorio-de-32-o-mas"]);
 export function assertAppConfiguration(): void {
   const mode = process.env.PEY_MOCK;
   if (mode !== "1" && mode !== "0") throw new ConfigError("config");
-  if (!process.env.AZTLAN_ADMIN_PASSWORD || process.env.AZTLAN_ADMIN_PASSWORD.length < 16) throw new ConfigError("config");
   if (!process.env.AZTLAN_SESSION_SECRET || process.env.AZTLAN_SESSION_SECRET.length < 32) throw new ConfigError("config");
   const url = appUrl();
   if (process.env.APP_URL && !url) throw new ConfigError("config");
@@ -39,14 +39,13 @@ export function assertAppConfiguration(): void {
   if (isProductionLike()) {
     if (!url || url.protocol !== "https:" || LOCAL_HOSTS.has(url.hostname)) throw new ConfigError("config");
     if (mode === "1") throw new ConfigError("config");
-    // Sin la IP real del cliente todos comparten la clave "direct" y cinco
-    // contraseñas erróneas de cualquiera bloquearían al administrador.
+    // Sin la IP real del cliente todos comparten la clave "direct" y los
+    // límites de códigos SMS de cualquiera bloquearían a todos.
     if (process.env.AZTLAN_TRUST_PROXY !== "1") throw new ConfigError("config");
     const hops = Number(process.env.AZTLAN_PROXY_HOPS ?? 1);
     if (!Number.isSafeInteger(hops) || hops < 1 || hops > 5) throw new ConfigError("config");
     // Los valores de la demo son públicos (README, scripts-demo.mjs).
-    if (KNOWN_DEMO_VALUES.has(process.env.AZTLAN_ADMIN_PASSWORD!) || KNOWN_DEMO_VALUES.has(process.env.AZTLAN_SESSION_SECRET!)) throw new ConfigError("config");
-    if (process.env.AZTLAN_ADMIN_PASSWORD!.length < 20) throw new ConfigError("config");
+    if (KNOWN_DEMO_VALUES.has(process.env.AZTLAN_SESSION_SECRET!)) throw new ConfigError("config");
   }
   if (mode === "0") {
     if (!process.env.PEY_API_KEY || !process.env.PEY_API_KEY_ID) throw new ConfigError("config");

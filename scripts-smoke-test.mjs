@@ -5,7 +5,8 @@ import path from "node:path";
 
 const PORT = 3100;
 const BASE = `http://127.0.0.1:${PORT}`;
-const PASSWORD = "Test-only-Admin-Password-2026!";
+const ORG_A = "5500000001";
+const ORG_B = "5500000002";
 const SECRET = "test-only-session-secret-with-more-than-32-bytes";
 const temp = await mkdtemp(path.join(os.tmpdir(), "aztlan-tanda-"));
 let failures = 0;
@@ -17,6 +18,17 @@ function check(label, condition, extra = "") {
   if (!condition) failures++;
 }
 
+/** Cookie de sesión vigente de una respuesta (ignora las que se borran). */
+function sessionCookie(response) {
+  const all = response.headers.getSetCookie?.() ?? [];
+  return all.map((c) => c.split(";")[0]).find((c) => /^(__Host-)?aztlan_(participant_)?session=./.test(c)) ?? "";
+}
+/** Entra con celular y código SMS (en demo el código viene en la respuesta). */
+async function otpLogin(phone, as = "participant") {
+  const asked = await request("POST", "/api/auth/participant/request-otp", { phone });
+  const verified = await request("POST", `/api/auth/${as === "organizer" ? "organizer" : "participant"}/verify-otp`, { phone, code: asked.data.demoCode });
+  return { status: verified.status, cookie: sessionCookie(verified.response), response: verified.response };
+}
 async function request(method, route, body, cookie = "") {
   const headers = { "Content-Type": "application/json", Origin: BASE };
   if (cookie) headers.Cookie = cookie;
@@ -28,7 +40,7 @@ async function request(method, route, body, cookie = "") {
 try {
   server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "-H", "127.0.0.1", "-p", String(PORT)], {
     cwd: process.cwd(),
-    env: { ...process.env, NODE_ENV: "development", PEY_MOCK: "1", APP_URL: BASE, AZTLAN_OTP_DELIVERY: "demo", AZTLAN_CHARGE_EXPIRATION_SECONDS: "2", AZTLAN_ADMIN_PASSWORD: PASSWORD, AZTLAN_SESSION_SECRET: SECRET, AZTLAN_DB_PATH: path.join(temp, "db.json"), PORT: String(PORT) },
+    env: { ...process.env, NODE_ENV: "development", PEY_MOCK: "1", APP_URL: BASE, AZTLAN_OTP_DELIVERY: "demo", AZTLAN_CHARGE_EXPIRATION_SECONDS: "2", AZTLAN_SESSION_SECRET: SECRET, AZTLAN_DB_PATH: path.join(temp, "db.json"), PORT: String(PORT) },
     stdio: ["ignore", "pipe", "inherit"],
   });
   server.stdout.on("data", (d) => { serverOut += d.toString(); });
@@ -47,13 +59,17 @@ try {
   const anonymous = await request("GET", "/api/cobros");
   check("API rechaza solicitudes anónimas", anonymous.status === 401);
   const unauthWebhook = await request("POST", "/api/webhooks/pey", { type: "codi.qr.payment_received", transactionId: "fake" });
-  check("Webhook mock requiere sesión administrativa", unauthWebhook.status === 401);
+  check("Webhook mock requiere sesión de organizadora", unauthWebhook.status === 401);
+  const noPassword = await request("POST", "/api/auth/login", { password: "cualquiera" });
+  check("Ya no existe el acceso con contraseña compartida", noPassword.status === 404 || noPassword.status === 405);
 
-  const login = await request("POST", "/api/auth/login", { password: PASSWORD });
-  const cookie = login.response.headers.get("set-cookie")?.split(";")[0] ?? "";
-  check("Login emite cookie de sesión HttpOnly", login.status === 200 && cookie.includes("aztlan_session="));
-  const wrongLogin = await request("POST", "/api/auth/login", { password: "incorrecta" });
-  check("Credenciales incorrectas rechazadas", wrongLogin.status === 401);
+  const wrongCode = await request("POST", "/api/auth/organizer/verify-otp", { phone: ORG_A, code: "000000" });
+  check("Código SMS incorrecto rechazado", wrongCode.status === 401);
+  const login = await otpLogin(ORG_A, "organizer");
+  const cookie = login.cookie;
+  check("Organizadora entra con su celular y código SMS (cookie HttpOnly)", login.status === 200 && cookie.includes("aztlan_session=") && (login.response.headers.getSetCookie?.() ?? []).some((c) => c.startsWith(cookie) && /HttpOnly/i.test(c)));
+  const meOrg = await request("GET", "/api/auth/me", undefined, cookie);
+  check("Sesión de organizadora sin teléfono completo", meOrg.data.role === "organizer" && !JSON.stringify(meOrg.data).includes(ORG_A));
 
   const initial = await request("GET", "/api/cobros", undefined, cookie);
   check("GET cobros autenticado", initial.status === 200 && !("allSales" in initial.data));
@@ -158,14 +174,14 @@ try {
   // AT-01/N2: participante con OTP + invitación, autorización por participante
   const tanda2 = await request("POST", "/api/tandas", { organizerName: "Test", groupName: "Tanda OTP", amountPerTurn: 100, members: 2, cadence: "semanal", startDate: "2027-01-15" }, cookie);
   const invite = await request("POST", `/api/tandas/${tanda2.data.tanda.id}/invite`, { phone: "5599998877" }, cookie);
-  check("Admin crea invitación", invite.status === 201 && !!invite.data.invitationCode);
+  check("Organizadora crea invitación", invite.status === 201 && !!invite.data.invitationCode);
   const otpReq = await request("POST", "/api/auth/participant/request-otp", { phone: "5599998877" });
   check("OTP demo local se muestra en pantalla", otpReq.status === 200 && /^\d{6}$/.test(otpReq.data.demoCode ?? ""));
   await new Promise((r) => setTimeout(r, 300));
-  const otpCode = serverOut.match(/\[OTP demo\][^\n]*código (\d{6})/)?.[1];
-  check("OTP demo entregado por canal simulado", !!otpCode);
+  const otpCode = [...serverOut.matchAll(/\[OTP demo\][^\n]*código (\d{6})/g)].at(-1)?.[1];
+  check("OTP demo entregado por canal simulado", !!otpCode && otpCode === otpReq.data.demoCode);
   const otpVerify = await request("POST", "/api/auth/participant/verify-otp", { phone: "5599998877", code: otpCode });
-  const pCookie = otpVerify.response.headers.get("set-cookie")?.split(";")[0] ?? "";
+  const pCookie = sessionCookie(otpVerify.response);
   check("OTP verificado emite sesión de participante", otpVerify.status === 200 && pCookie.includes("aztlan_participant_session="));
   const joinNoInvite = await request("POST", `/api/tandas/${tanda2.data.tanda.id}/join`, { name: "Participante OTP", phone: "5599998877" }, pCookie);
   check("Participante sin invitación no entra", joinNoInvite.status === 403);
@@ -197,9 +213,14 @@ try {
   check("Un integrante no ve comprobantes ajenos", otherRec.status === 404);
   const audit2 = await request("GET", `/api/tandas/${tanda2.data.tanda.id}/audit`, undefined, pCookie);
   check("Bitácora íntegra con el acuerdo registrado", audit2.status === 200 && audit2.data.integrity?.valid === true && audit2.data.entries.some((e) => e.type === "acuerdo_aceptado") && !JSON.stringify(audit2.data).includes("5599998877"));
-  const repu = await request("GET", "/api/reputation?phone=5599998877", undefined, cookie);
+  const repuNoTanda = await request("GET", "/api/reputation?phone=5599998877", undefined, cookie);
+  check("Consultar puntualidad exige una tanda propia", repuNoTanda.status === 404);
+  const repu = await request("GET", `/api/reputation?phone=5599998877&tandaId=${tanda2.data.tanda.id}`, undefined, cookie);
   check("Organizadora consulta puntualidad antes de invitar", repu.status === 200 && typeof repu.data.reliability?.level === "string");
-  const repuP = await request("GET", "/api/reputation?phone=5599998877", undefined, pCookie);
+  const repuAuditP = await request("GET", `/api/tandas/${tanda2.data.tanda.id}/audit`, undefined, pCookie);
+  const repuAuditO = await request("GET", `/api/tandas/${tanda2.data.tanda.id}/audit`, undefined, cookie);
+  check("La consulta queda en la bitácora, privada para integrantes", repuAuditO.data.entries?.some((e) => e.type === "consulta_puntualidad" && e.summary.includes("8877")) && repuAuditP.data.entries?.some((e) => e.type === "consulta_puntualidad" && !e.summary.includes("8877")) && repuAuditP.data.integrity?.valid === true);
+  const repuP = await request("GET", `/api/reputation?phone=5599998877&tandaId=${tanda2.data.tanda.id}`, undefined, pCookie);
   check("Un integrante no consulta la puntualidad de otros", repuP.status === 401);
   const myTandas = await request("GET", "/api/me/tandas", undefined, pCookie);
   check("Mis tandas lista la tanda del participante", myTandas.status === 200 && myTandas.data.tandas?.some((t) => t.tanda.id === tanda2.data.tanda.id && t.nextPayment?.amount === 100));
@@ -305,13 +326,63 @@ try {
   check("Un integrante no puede autorizar alertas", pAlerts.status === 401);
   const gAudit = await request("GET", `/api/tandas/${tg.data.tanda.id}/audit`, undefined, cookie);
   check("Bitácora registra garantía, cuenta y alerta", ["garantia_depositada", "garantia_usada", "alta", "tanda_creada", "cuenta_registrada", "alerta_cuenta", "alerta_revisada"].every((t) => gAudit.data.entries?.some((e) => e.type === t)));
-  // N2: x-forwarded-for no confiable no evade el límite de login
-  let lastLoginStatus = 0;
-  for (let i = 0; i < 6; i++) {
-    const r = await fetch(BASE + "/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json", Origin: BASE, "x-forwarded-for": `203.0.113.${i}` }, body: JSON.stringify({ password: "incorrecta" }) });
-    lastLoginStatus = r.status;
+  // Aislamiento entre organizadoras: B no ve ni toca nada de A (todo responde 404).
+  const loginB = await otpLogin(ORG_B, "organizer");
+  const cookieB = loginB.cookie;
+  check("Otra organizadora entra con su propio celular", loginB.status === 200 && cookieB.includes("aztlan_session="));
+  const bTandas = await request("GET", "/api/tandas", undefined, cookieB);
+  check("Aislamiento: B no ve las tandas de A", bTandas.status === 200 && bTandas.data.tandas.length === 0);
+  const bCobros = await request("GET", "/api/cobros", undefined, cookieB);
+  check("Aislamiento: B no ve los cobros, el corte ni los reembolsos de A", bCobros.status === 200 && bCobros.data.sales.length === 0 && bCobros.data.conciliation.sales === 0 && bCobros.data.duplicateRefunds.length === 0);
+  const aTandaId = tg.data.tanda.id;
+  const yParticipant = gy.data.participant.id;
+  const isolation = [
+    ["ver el detalle de su tanda", "GET", `/api/tandas/${aTandaId}`],
+    ["ver la bitácora de su tanda", "GET", `/api/tandas/${aTandaId}/audit`],
+    ["invitar a su tanda", "POST", `/api/tandas/${aTandaId}/invite`, { phone: "5577001122" }],
+    ["agregar integrantes a su tanda", "POST", `/api/tandas/${aTandaId}/join`, { name: "Intrusa", phone: "5577001122" }],
+    ["cobrar cuotas de su tanda", "POST", `/api/tandas/${aTandaId}/pay`, { participantId: yParticipant, method: "qr" }],
+    ["dar de baja a sus integrantes", "POST", `/api/tandas/${tandaId}/abandon`, { participantId: member.data.participant?.id }],
+    ["registrar la entrega de su bolsa", "POST", `/api/tandas/${aTandaId}/payouts`, { turn: 1, method: "efectivo", reference: "" }],
+    ["usar la garantía de sus integrantes", "POST", `/api/tandas/${aTandaId}/guarantee`, { participantId: yParticipant }],
+    ["resolver sus alertas", "POST", `/api/tandas/${aTandaId}/alerts`, { alertId: yAlert?.id, decision: "rechazar" }],
+    ["consultar puntualidad con su tanda", "GET", `/api/reputation?phone=5542424242&tandaId=${aTandaId}`],
+    ["ver sus cobros", "GET", `/api/cobros/${saleId}`],
+    ["generar cobros de sus ventas", "POST", `/api/cobros/${unpaid.data.sale.id}/pay`, { method: "qr" }],
+    ["sacar el enlace de calificación de sus ventas", "GET", `/api/cobros/${saleId}/rating-link`],
+    ["ver el estado de sus cobros", "GET", `/api/attempts/${charge.data.charge?.attemptId}`],
+    ["simular pagos de sus cobros", "POST", `/api/attempts/${pyOther.data.charge.attemptId}/simulate`, {}],
+    ["verificar con Pey sus cobros", "POST", `/api/attempts/${pyOther.data.charge.attemptId}/verify`, {}],
+    ["confirmar sus cobros con el webhook simulado", "POST", "/api/webhooks/pey", { type: "codi.qr.payment_received", transactionId: "mock-b-intruso", metadata: { externalMetadata: { aztlanAttemptId: chargeB.data.charge.attemptId } } }],
+    ["ver sus comprobantes", "GET", `/api/comprobantes/${folio}`],
+    ["marcar como devueltos sus pagos dobles", "POST", "/api/refunds", { duplicateId: salesAfter.data.duplicateRefunds?.[0]?.id }],
+  ];
+  for (const [what, method, route, body] of isolation) {
+    const r = await request(method, route, body, cookieB);
+    check(`Aislamiento: B no puede ${what} de A`, r.status === 404, `(${r.status})`);
   }
-  check("Límite de login no se evade con x-forwarded-for", lastLoginStatus === 429);
+  const yAfter = (await request("GET", `/api/tandas/${aTandaId}`, undefined, cookie)).data;
+  check("Aislamiento: nada de lo que intentó B cambió la tanda de A", yAfter.accountAlerts?.find((a) => a.id === yAlert?.id)?.status === "autorizada" && !yAfter.participants.some((p) => p.name === "Intrusa"));
+  const bStalls = await request("GET", "/api/puestos/mine?list=1", undefined, cookieB);
+  const bStall = await request("GET", `/api/puestos/mine?stallName=${encodeURIComponent("Puesto Test")}`, undefined, cookieB);
+  check("Aislamiento: B no ve el puesto de A", bStalls.data.stalls?.length === 0 && bStall.data.vendor === null);
+  const bSale = await request("POST", "/api/cobros", { vendorName: "Otra", stallName: "Puesto Test", description: "Mismo nombre de puesto", amount: 45 }, cookieB);
+  const aStall = await request("GET", `/api/puestos/mine?stallName=${encodeURIComponent("Puesto Test")}`, undefined, cookie);
+  check("Mismo nombre de puesto: cada organizadora tiene el suyo", bSale.status === 201 && bSale.data.sale.vendorId !== rOk.data.vendorId && aStall.data.vendor?.id === rOk.data.vendorId);
+  const aCorte = await request("GET", "/api/cobros", undefined, cookie);
+  check("El cobro de B no aparece en el corte de A", aCorte.status === 200 && !aCorte.data.sales.some((x) => x.id === bSale.data.sale.id));
+  const aSeesB = await request("GET", `/api/cobros/${bSale.data.sale.id}`, undefined, cookie);
+  check("A tampoco ve lo de B", aSeesB.status === 404);
+  // Una sesión a la vez: entrar como integrante cierra la de organizadora.
+  const swap = await otpLogin(ORG_B, "participant");
+  check("Entrar como integrante borra la sesión de organizadora", swap.status === 200 && (swap.response.headers.getSetCookie?.() ?? []).some((c) => /^aztlan_session=;/.test(c) && /Max-Age=0/i.test(c)));
+  // El límite de códigos SMS no se evade inventando x-forwarded-for.
+  let lastOtpStatus = 0;
+  for (let i = 0; i < 12; i++) {
+    const r = await fetch(BASE + "/api/auth/participant/request-otp", { method: "POST", headers: { "Content-Type": "application/json", Origin: BASE, "x-forwarded-for": `203.0.113.${i}` }, body: JSON.stringify({ phone: `55880000${String(i).padStart(2, "0")}` }) });
+    lastOtpStatus = r.status;
+  }
+  check("Límite de códigos SMS no se evade con x-forwarded-for", lastOtpStatus === 429);
   const logout = await request("POST", "/api/auth/logout", {}, cookie);
   check("Cierra sesión", logout.status === 200);
   const afterLogout = await request("GET", "/api/cobros", undefined, cookie);

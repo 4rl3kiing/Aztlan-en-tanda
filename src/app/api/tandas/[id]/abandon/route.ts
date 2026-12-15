@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { abandonAndPromote, getTandaDetail, turnStatuses, withDbLock } from "@/lib/db";
 import { requireActor } from "@/lib/auth";
+import { ownsTanda } from "@/lib/ownership";
 import { handle, readJson, requireRate, clientIp, HttpError } from "@/lib/http";
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return handle(async () => {
@@ -14,6 +15,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const promoted = await withDbLock((db) => {
       const detail = getTandaDetail(db, id);
       if (!detail) throw new HttpError(404, "Tanda no encontrada.");
+      if (auth.actor.role === "organizer" && !ownsTanda(db, auth.actor.subject, id)) throw new HttpError(404, "Tanda no encontrada.");
       const participant = db.participants.find((p) => p.id === participantId && p.tandaId === id);
       if (!participant) throw new HttpError(404, "El participante no pertenece a esta tanda.");
       if (auth.actor.role === "participant" && participant.phone !== auth.actor.subject) throw new HttpError(403, "Un participante solo puede abandonarse a sí mismo.");

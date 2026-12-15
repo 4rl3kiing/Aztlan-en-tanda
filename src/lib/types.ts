@@ -19,6 +19,9 @@ export interface Vendor {
   id: string;
   name: string; // nombre del vendedor / organizador
   stallName: string; // nombre del puesto, tienda o grupo
+  /** Celular (10 dígitos, verificado por SMS) de la organizadora dueña de este
+   * puesto o grupo. Solo ella ve y opera sus tandas, cobros y comprobantes. */
+  ownerPhone: string;
   createdAt: string;
 }
 
