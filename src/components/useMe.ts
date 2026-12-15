@@ -3,7 +3,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/ui";
 
-export type Me = { role: "admin" | "participant" | null; demo: boolean; phone?: string };
+export type Me = { role: "organizer" | "participant" | null; demo: boolean; phone?: string };
 /** Sesión actual; se vuelve a consultar al cambiar de página. */
 export function useMe(): Me | null {
   const [me, setMe] = useState<Me | null>(null);

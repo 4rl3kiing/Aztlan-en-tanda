@@ -1,15 +1,17 @@
 import { NextResponse } from "next/server";
 import { createTanda, isOverdue, readDb, turnStatuses, withDbLock } from "@/lib/db";
 import { todayMx } from "@/lib/types";
-import { requireAdmin } from "@/lib/auth";
+import { requireOrganizer } from "@/lib/auth";
 import { tandaDto } from "@/lib/dto";
+import { ownedVendorIds } from "@/lib/ownership";
 import { handle, readJson, requireRate, clientIp, validDate, strictInt, HttpError } from "@/lib/http";
 export async function GET(req: Request) {
   return handle(async () => {
-    const denied = await requireAdmin(req); if (denied) return denied;
+    const org = await requireOrganizer(req); if ("denied" in org) return org.denied;
     const db = await readDb();
     const today = todayMx();
-    return NextResponse.json({ tandas: [...db.tandas].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((t) => {
+    const mine = ownedVendorIds(db, org.phone);
+    return NextResponse.json({ tandas: db.tandas.filter((t) => mine.has(t.vendorId)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((t) => {
       const turns = turnStatuses(db, t);
       const current = turns.find((x) => x.isCurrent);
       const members = db.participants.filter((p) => p.tandaId === t.id && p.status !== "abandonado");
@@ -22,7 +24,7 @@ export async function GET(req: Request) {
 }
 export async function POST(req: Request) {
   return handle(async () => {
-    const denied = await requireAdmin(req); if (denied) return denied;
+    const org = await requireOrganizer(req); if ("denied" in org) return org.denied;
     requireRate(`create-tanda:${clientIp(req)}`, 30, 60_000);
     const body = await readJson(req);
     const organizerName = String(body.organizerName ?? "").trim();
@@ -33,7 +35,7 @@ export async function POST(req: Request) {
     if (!organizerName || organizerName.length > 80 || !groupName || groupName.length > 100 || !Number.isSafeInteger(amountPerTurn) || amountPerTurn < 1 || amountPerTurn > 1_000_000 || !Number.isSafeInteger(members) || members < 2 || members > 20 || !validDate(startDate) || !["semanal", "quincenal"].includes(String(body.cadence))) {
       throw new HttpError(400, "Datos inválidos. Monto entero, entre 2 y 20 integrantes, cadencia válida y fecha real requerida.");
     }
-    const tanda = await withDbLock((db) => createTanda(db, { organizerName, groupName, amountPerTurn, members, cadence: body.cadence as "semanal" | "quincenal", startDate, guarantee: body.guarantee === true }));
+    const tanda = await withDbLock((db) => createTanda(db, { ownerPhone: org.phone, organizerName, groupName, amountPerTurn, members, cadence: body.cadence as "semanal" | "quincenal", startDate, guarantee: body.guarantee === true }));
     return NextResponse.json({ tanda: tandaDto(tanda) }, { status: 201 });
   });
 }

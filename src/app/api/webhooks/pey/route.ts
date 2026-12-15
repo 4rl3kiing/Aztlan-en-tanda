@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { withDbLock } from "@/lib/db";
 import { isMockMode, parseDatePaid, verifyWebhookSignature } from "@/lib/pey";
-import { requireAdmin } from "@/lib/auth";
+import { requireOrganizer, type Actor } from "@/lib/auth";
+import { assertMockWebhookAccess } from "@/lib/attempt-access";
 import { applyPayment, type PaymentEventType } from "@/lib/payments";
 import { payerAccountFromMetadata } from "@/lib/accounts";
 import { handle, readBodyText, requireRate, clientIp, HttpError } from "@/lib/http";
@@ -14,7 +15,8 @@ export async function POST(req: Request) {
     requireRate(`webhook:${clientIp(req)}`, 120, 60_000);
     const rawBody = await readBodyText(req, 32768);
     const mock = isMockMode();
-    if (mock) { const denied = await requireAdmin(req); if (denied) return denied; }
+    let mockActor: Actor | null = null;
+    if (mock) { const org = await requireOrganizer(req); if ("denied" in org) return org.denied; mockActor = org.actor; }
     else if (!verifyWebhookSignature(rawBody, req.headers)) return NextResponse.json({ error: "Firma del webhook inválida o vencida." }, { status: 401 });
     let body: Record<string, unknown>;
     try { body = JSON.parse(rawBody) as Record<string, unknown>; } catch { throw new HttpError(400, "JSON inválido."); }
@@ -40,13 +42,18 @@ export async function POST(req: Request) {
         if (Number.isNaN(t) || t > Date.now() + 5 * 60_000) return NextResponse.json({ error: "Fecha de pago inválida." }, { status: 422 });
       }
     }
-    const result = await withDbLock((db) => applyPayment(db, {
+    const result = await withDbLock((db) => {
+      if (mockActor) assertMockWebhookAccess(db, mockActor, { attemptRef, codiQrId, transactionId });
+      return applyPayment(db, {
       type: type as PaymentEventType, transactionId, codiQrId, attemptRef, amount: body.amount, numRef: body.numRef, concept: body.concept, webhookId,
       // Huella de la cuenta que paga (metadata.clabe): nunca se guarda la CLABE completa.
-      payerAccount: payerAccountFromMetadata(meta),
-      trackingKey: typeof meta.trackingKey === "string" && meta.trackingKey.length <= 40 ? meta.trackingKey : null,
+      // En modo demo el cuerpo lo escribe la organizadora: no se aceptan una
+      // cuenta ni una clave de rastreo inventadas (ligarían historiales ajenos).
+      payerAccount: mock ? null : payerAccountFromMetadata(meta),
+      trackingKey: !mock && typeof meta.trackingKey === "string" && meta.trackingKey.length <= 40 ? meta.trackingKey : null,
       datePaid: body.datePaid ?? body.date_paid, verifiedBy: mock ? "demo" : "webhook",
-    }, { checkAmount: !mock, checkRefs: !mock }));
+    }, { checkAmount: !mock, checkRefs: !mock });
+    });
     return NextResponse.json({ ok: true, ...result });
   });
 }

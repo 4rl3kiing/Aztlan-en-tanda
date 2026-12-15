@@ -8,7 +8,7 @@ export function BottomNav() {
   const me = useMe();
   const path = usePathname();
   if (!me?.role) return null;
-  const items = me.role === "admin"
+  const items = me.role === "organizer"
     ? [["/cobrar", "🧾", "Cobrar"], ["/tandas", "🔄", "Tandas"], ["/cobros", "📊", "Corte"]]
     : [["/mis-tandas", "🔄", "Mis tandas"]];
   return (

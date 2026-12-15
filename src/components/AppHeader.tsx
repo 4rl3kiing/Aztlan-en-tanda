@@ -22,7 +22,7 @@ export function AppHeader() {
       <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-5 py-3">
         <Link href="/" aria-label="Inicio"><Logo /></Link>
         <nav className="flex items-center gap-1 text-sm font-medium">
-          {me?.role === "admin" && (<>
+          {me?.role === "organizer" && (<>
             <Link href="/cobrar" className="hidden rounded-full px-3 py-2 hover:bg-stone-100 sm:inline-block">Cobrar</Link>
             <Link href="/tandas" className="hidden rounded-full px-3 py-2 hover:bg-stone-100 sm:inline-block">Tandas</Link>
             <Link href="/cobros" className="hidden rounded-full px-3 py-2 hover:bg-stone-100 sm:inline-block">Corte</Link>

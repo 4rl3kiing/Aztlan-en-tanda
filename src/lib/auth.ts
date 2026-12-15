@@ -2,12 +2,16 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { assertAppConfiguration, appUrl, isProductionLike, secureCookieEnabled } from "./config";
 import { readDb, withDbLock } from "./db";
-import { clientIp, HttpError } from "./http";
+import { HttpError } from "./http";
 
 const SESSION_SECONDS = 8 * 60 * 60;
-export type Actor = { role: "admin"; subject: "admin" } | { role: "participant"; subject: string };
-function cookieName(role: "admin" | "participant"): string {
-  const base = role === "admin" ? "aztlan_session" : "aztlan_participant_session";
+/** organizer: organizadora con su celular verificado por SMS; solo ve lo que es
+ * suyo (ver lib/ownership.ts). participant: integrante con su celular. */
+export type Role = "organizer" | "participant";
+export type Actor = { role: Role; subject: string };
+const ROLES: readonly Role[] = ["organizer", "participant"];
+function cookieName(role: Role): string {
+  const base = role === "organizer" ? "aztlan_session" : "aztlan_participant_session";
   return secureCookieEnabled() ? `__Host-${base}` : base;
 }
 function secret(): string { assertAppConfiguration(); return process.env.AZTLAN_SESSION_SECRET!; }
@@ -25,7 +29,7 @@ function cookieValue(req: Request, name: string): string | undefined {
   return undefined;
 }
 interface Parsed { actor: Actor; nonce: string; expires: number }
-function parseSession(req: Request, role: "admin" | "participant"): Parsed | null {
+function parseSession(req: Request, role: Role): Parsed | null {
   try { assertAppConfiguration(); } catch { return null; }
   const token = cookieValue(req, cookieName(role));
   if (!token) return null;
@@ -36,13 +40,12 @@ function parseSession(req: Request, role: "admin" | "participant"): Parsed | nul
   if (!/^\d+$/.test(expiresRaw) || expires <= Math.floor(Date.now() / 1000) || !nonce || tokenRole !== role) return null;
   let subject: string;
   try { subject = Buffer.from(subjectB64, "base64url").toString("utf8"); } catch { return null; }
-  if (role === "admin" && subject !== "admin") return null;
-  if (role === "participant" && !/^\d{10}$/.test(subject)) return null;
+  if (!/^\d{10}$/.test(subject)) return null;
   if (!safeEqual(supplied, signature(`${expiresRaw}.${nonce}.${tokenRole}.${subjectB64}`))) return null;
-  return { actor: { role, subject } as Actor, nonce, expires };
+  return { actor: { role, subject }, nonce, expires };
 }
 async function actorFrom(req: Request): Promise<Actor | null> {
-  const parsed = parseSession(req, "admin") ?? parseSession(req, "participant");
+  const parsed = parseSession(req, "organizer") ?? parseSession(req, "participant");
   if (!parsed) return null;
   const db = await readDb();
   if (db.revokedSessions.some((s) => s.nonce === parsed.nonce)) return null;
@@ -66,11 +69,15 @@ function checkMutationOrigin(req: Request): NextResponse | null {
   }
   return null;
 }
-export async function requireAdmin(req: Request): Promise<NextResponse | null> {
-  try { assertAppConfiguration(); } catch { return NextResponse.json({ error: "Configuración del servidor incompleta." }, { status: 503 }); }
+/** Solo organizadoras. Devuelve su celular: cada ruta lo usa para revisar que
+ * la tanda, el puesto o el cobro sea suyo (lib/ownership.ts). */
+export async function requireOrganizer(req: Request): Promise<{ phone: string; actor: Actor } | { denied: NextResponse }> {
+  try { assertAppConfiguration(); } catch { return { denied: NextResponse.json({ error: "Configuración del servidor incompleta." }, { status: 503 }) }; }
   const actor = await actorFrom(req).catch(() => null);
-  if (!actor || actor.role !== "admin") return NextResponse.json({ error: "Autenticación requerida." }, { status: 401 });
-  return checkMutationOrigin(req);
+  if (!actor || actor.role !== "organizer") return { denied: NextResponse.json({ error: "Autenticación requerida." }, { status: 401 }) };
+  const origin = checkMutationOrigin(req);
+  if (origin) return { denied: origin };
+  return { phone: actor.subject, actor };
 }
 export async function requireActor(req: Request): Promise<{ actor: Actor } | { denied: NextResponse }> {
   try { assertAppConfiguration(); } catch { return { denied: NextResponse.json({ error: "Configuración del servidor incompleta." }, { status: 503 }) }; }
@@ -89,42 +96,26 @@ function issueSession(actor: Actor): NextResponse {
   response.cookies.set(cookieName(actor.role), `${payload}.${signature(payload)}`, {
     httpOnly: true, secure: secureCookieEnabled(), sameSite: "lax", path: "/", maxAge: SESSION_SECONDS,
   });
+  // Una sola sesión a la vez: quien organiza y también es integrante (Rosa en
+  // su propia tanda) entra con un papel o con el otro, nunca con los dos.
+  for (const other of ROLES) if (other !== actor.role) response.cookies.set(cookieName(other), "", { httpOnly: true, secure: secureCookieEnabled(), sameSite: "lax", path: "/", maxAge: 0 });
   return response;
-}
-export async function login(req: Request, password: unknown): Promise<NextResponse> {
-  try { assertAppConfiguration(); } catch { return NextResponse.json({ error: "Configuración del servidor incompleta." }, { status: 503 }); }
-  const key = `login:${clientIp(req)}`;
-  const now = Date.now();
-  const limited = await withDbLock((db) => {
-    db.loginAttempts = db.loginAttempts.filter((a) => a.resetAt > now);
-    const attempt = db.loginAttempts.find((a) => a.key === key);
-    return !!attempt && attempt.count >= 5;
-  });
-  if (limited) return NextResponse.json({ error: "Demasiados intentos. Intenta de nuevo en un minuto." }, { status: 429 });
-  if (!safeEqual(typeof password === "string" ? password : "", process.env.AZTLAN_ADMIN_PASSWORD!)) {
-    await withDbLock((db) => {
-      const attempt = db.loginAttempts.find((a) => a.key === key);
-      if (!attempt || attempt.resetAt <= now) db.loginAttempts.push({ key, count: 1, resetAt: now + 60_000 });
-      else attempt.count++;
-      if (db.loginAttempts.length > 1000) db.loginAttempts = db.loginAttempts.slice(-1000);
-    });
-    return NextResponse.json({ error: "Credenciales incorrectas." }, { status: 401 });
-  }
-  await withDbLock((db) => { db.loginAttempts = db.loginAttempts.filter((a) => a.key !== key); });
-  return issueSession({ role: "admin", subject: "admin" });
 }
 export function issueParticipantSession(phone: string): NextResponse {
   return issueSession({ role: "participant", subject: phone });
 }
+export function issueOrganizerSession(phone: string): NextResponse {
+  return issueSession({ role: "organizer", subject: phone });
+}
 export async function logout(req: Request): Promise<NextResponse> {
-  const parsed = parseSession(req, "admin") ?? parseSession(req, "participant");
+  const parsed = parseSession(req, "organizer") ?? parseSession(req, "participant");
   if (parsed) {
     await withDbLock((db) => {
       if (!db.revokedSessions.some((s) => s.nonce === parsed.nonce)) db.revokedSessions.push({ nonce: parsed.nonce, expiresAt: parsed.expires });
     }).catch(() => {});
   }
   const response = NextResponse.json({ ok: true });
-  for (const role of ["admin", "participant"] as const) {
+  for (const role of ROLES) {
     response.cookies.set(cookieName(role), "", { httpOnly: true, secure: secureCookieEnabled(), sameSite: "lax", path: "/", maxAge: 0 });
   }
   return response;

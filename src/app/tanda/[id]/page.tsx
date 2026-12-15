@@ -26,7 +26,7 @@ interface TurnRow {
   payout: { id: string; amount: number; method: string; reference: string; deliveredAt: string } | null;
 }
 interface Detail {
-  role: "admin" | "participant"; myParticipantId: string | null;
+  role: "organizer" | "participant"; myParticipantId: string | null;
   myTerms: { text: string; hash: string; acceptedAt: string | null } | null;
   receipts: Record<string, string>;
   payments: { id: string; participantId: string; installmentNumber: number; amount: number; status: string; paidAt: string | null; coveredByGuarantee?: boolean }[];
@@ -93,7 +93,7 @@ export default function TandaPage({ params }: { params: Promise<{ id: string }> 
   );
   if (!d) return <main className="mx-auto max-w-3xl px-5 py-12 text-stone-500">Cargando tanda…</main>;
 
-  const admin = d.role === "admin";
+  const admin = d.role === "organizer";
   const me = d.participants.find((p) => p.id === d.myParticipantId) ?? null;
   const activeMembers = d.participants.filter((p) => p.status !== "abandonado");
   const pot = d.tanda.installmentAmount * d.tanda.installments;
@@ -348,7 +348,7 @@ function AdminInvite({ tandaId, onAdded }: { tandaId: string; onAdded: (m: strin
   const [rep, setRep] = useState<{ phone: string; r: NonNullable<ParticipantRow["reliability"]> } | null>(null);
   async function lookup(ph: string) {
     if (ph.length !== 10) { setRep(null); return; }
-    const r = await api<{ reliability: NonNullable<ParticipantRow["reliability"]> }>(`/api/reputation?phone=${ph}`);
+    const r = await api<{ reliability: NonNullable<ParticipantRow["reliability"]> }>(`/api/reputation?phone=${ph}&tandaId=${tandaId}`);
     if (r.ok) setRep({ phone: ph, r: r.data.reliability });
   }
   async function create(e: React.FormEvent) {

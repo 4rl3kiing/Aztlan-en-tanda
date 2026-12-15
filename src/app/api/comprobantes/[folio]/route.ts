@@ -6,6 +6,7 @@ import { receiptIntegrity, receiptToken, validReceiptToken } from "@/lib/receipt
 import { publicUrl, qrFor } from "@/lib/links";
 import { handle, requireRate, clientIp, HttpError } from "@/lib/http";
 import { assertAppConfiguration } from "@/lib/config";
+import { ownsReceipt } from "@/lib/ownership";
 /** Comprobante de un cobro o entrega. Lo ve la organizadora, el integrante
  * involucrado, o quien tenga el enlace firmado (para cotejarlo o presentarlo). */
 export async function GET(req: Request, { params }: { params: Promise<{ folio: string }> }) {
@@ -21,7 +22,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ folio: s
     if (!allowed) {
       const auth = await requireActor(req);
       if (!("denied" in auth)) {
-        if (auth.actor.role === "admin") allowed = true;
+        if (auth.actor.role === "organizer") allowed = ownsReceipt(db, auth.actor.subject, r);
         else if (r.participantId) allowed = db.participants.some((p) => p.id === r.participantId && p.phone === auth.actor.subject);
       }
     }

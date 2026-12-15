@@ -3,6 +3,7 @@ import { activeParticipantCount, addToWaitlist, createParticipantWithPayments, g
 import { requireActor, verifySecretCode } from "@/lib/auth";
 import { participantDto } from "@/lib/dto";
 import { appendAudit } from "@/lib/audit";
+import { ownsTanda } from "@/lib/ownership";
 import { handle, readJson, requireRate, clientIp, HttpError } from "@/lib/http";
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return handle(async () => {
@@ -20,6 +21,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const result = await withDbLock((db) => {
       const detail = getTandaDetail(db, id);
       if (!detail) throw new HttpError(404, "Tanda no encontrada.");
+      if (auth.actor.role === "organizer" && !ownsTanda(db, auth.actor.subject, id)) throw new HttpError(404, "Tanda no encontrada.");
       if (auth.actor.role === "participant") {
         const inv = db.invitations.find((i) => i.tandaId === id && i.phone === phone && !i.consumedAt && new Date(i.expiresAt).getTime() > Date.now());
         if (!inv || !invitationCode || !verifySecretCode(`invite:${id}:${phone}`, invitationCode, inv.codeHash)) {
