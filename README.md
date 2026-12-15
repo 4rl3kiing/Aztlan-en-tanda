@@ -64,7 +64,7 @@ Que una tanda se pueda organizar y pagar por completo desde el celular, con la m
 
 - APK en Play Store y app en App Store: la app instalable ya cubre Android y iPhone; empaquetarla para las tiendas (Capacitor o TWA) no requiere rehacerla.
 - Recordatorios automáticos por SMS o WhatsApp antes de cada vencimiento (la regla de atrasos ya existe; falta el envío).
-- Varias organizadoras con cuentas propias: hoy hay un acceso de organizador para toda la instalación.
+- Varias organizadoras con cuentas propias: hoy hay un acceso de organizador para toda la instalación (ver [Siguiente cambio: cuentas de organizadora](#siguiente-cambio-cuentas-de-organizadora)).
 - Entrega de la bolsa por transferencia automática: hoy la organizadora la hace por su cuenta y la registra en la aplicación.
 - Sorteo del orden de turnos: el orden lo define el momento en que cada persona entra.
 - Montos variables, multas por atraso o intereses.
@@ -308,6 +308,18 @@ Preferimos decirlo antes de que alguien lo encuentre:
 - Los límites de intentos por IP viven en memoria, por instancia.
 - La demo pública muestra el código SMS en pantalla y usa datos ficticios.
 - Los comprobantes no son documentos fiscales ni sustituyen el CEP de Banxico.
+- **Una organizadora por instalación.** El acceso de organizador es una sola cuenta protegida por `AZTLAN_ADMIN_PASSWORD`: quien tenga esa contraseña entra como la misma organizadora y ve todas las tandas y puestos de la instalación. Funciona para una organizadora o un negocio, pero no para abrir la app al público general. Lo resuelve el siguiente cambio.
+
+### Siguiente cambio: cuentas de organizadora
+
+Para que cualquier persona pueda organizar sus propias tandas y cobros en la misma instalación, sin ver las de nadie más:
+
+1. **Cada organizadora entra con su celular y un código SMS**, igual que las integrantes. No hay contraseñas compartidas que se puedan prestar o adivinar.
+2. **Cada tanda y cada puesto tiene una dueña** (`ownerId`). El servidor revisa en cada consulta y en cada acción (ver, cobrar, entregar la bolsa, autorizar alertas, cortes y comprobantes) que quien la pide sea la dueña.
+3. **Pruebas automáticas de aislamiento:** la organizadora A no puede ver, cobrar, entregar ni descargar nada de la organizadora B, como ya ocurre hoy entre integrantes.
+4. La contraseña de administrador queda solo para soporte, con su propio registro en la bitácora, o se retira.
+
+Este cambio se dejó fuera de la versión del hackatón a propósito: tocar la autenticación con prisa es justo lo que abre el problema que se quiere evitar.
 
 ## Pruebas
 
