@@ -41,7 +41,7 @@ export function PhoneLogin({ onDone, title = "Entra con tu celular", as = "parti
           <p className="text-sm text-stone-600">Enviamos un código al {phone.slice(0, 2)} **** {phone.slice(-4)}. <button type="button" className="font-semibold text-jade-700 underline" onClick={() => { setStep("phone"); setCode(""); }}>Cambiar</button></p>
           {demoCode && (
             <div className="rounded-xl border border-cempa-400 bg-cempa-100 px-4 py-3 text-sm text-cempa-700">
-              Modo demo: tu código es <span className="font-mono text-base font-bold">{demoCode}</span>{" "}
+              Código de la demo: <span className="font-mono text-base font-bold">{demoCode}</span>{" "}
               <button type="button" className="ml-1 font-semibold underline" onClick={() => setCode(demoCode)}>Usarlo</button>
             </div>
           )}

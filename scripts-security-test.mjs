@@ -34,6 +34,23 @@ try{
   r=await configProbe(3106,"https://example.test");
   check("Secreto de ejemplo se rechaza en producción",r.status===503);
   server.kill("SIGTERM"); await new Promise(r=>setTimeout(r,1000));
+  // Demo cerrada: cobros reales, código en pantalla solo para celulares autorizados
+  const closedEnv={...baseEnv,NODE_ENV:"development",PEY_MOCK:"0",APP_URL:"https://example.test",AZTLAN_ALLOW_JSON_DEMO:"1",AZTLAN_TRUST_PROXY:"1",PEY_API_KEY:"fake",PEY_API_KEY_ID:"key-1",PEY_WEBHOOK_SECRET:"whsec_"+Buffer.alloc(32,1).toString("base64"),AZTLAN_OTP_DELIVERY:"cerrada"};
+  server=await start(3107,{...closedEnv,AZTLAN_CLOSED_DEMO_PHONES:"5512345678, 5511112222"},temp);
+  const ask=(port,phone,ip)=>fetch(`http://127.0.0.1:${port}/api/auth/participant/request-otp`,{method:"POST",headers:{"Content-Type":"application/json",Origin:"https://example.test","x-forwarded-for":ip},body:JSON.stringify({phone})});
+  r=await ask(3107,"5512345678","198.51.100.20"); data=await r.json();
+  check("Demo cerrada: celular autorizado recibe el código en pantalla",r.status===200&&/^\d{6}$/.test(data.demoCode??""));
+  const vr=await fetch("http://127.0.0.1:3107/api/auth/organizer/verify-otp",{method:"POST",headers:{"Content-Type":"application/json",Origin:"https://example.test","x-forwarded-for":"198.51.100.20"},body:JSON.stringify({phone:"5512345678",code:data.demoCode})});
+  check("Demo cerrada: la organizadora autorizada entra (cookie segura)",vr.status===200&&(vr.headers.getSetCookie?.()??[]).some(c=>c.startsWith("__Host-aztlan_session=")&&/Secure/i.test(c)));
+  r=await ask(3107,"5599990000","198.51.100.21"); data=await r.json();
+  check("Demo cerrada: cualquier otro celular queda fuera y sin código",r.status===403&&!("demoCode" in data));
+  const me=await fetch("http://127.0.0.1:3107/api/auth/me").then(r=>r.json());
+  check("Demo cerrada se anuncia en la app",me.closedDemo===true&&me.demo===false);
+  server.kill("SIGTERM"); await new Promise(r=>setTimeout(r,1000));
+  server=await start(3108,{...closedEnv,AZTLAN_CLOSED_DEMO_PHONES:"5512345678,5511112222,5530303030,5555556677,5544443333,5500000000"},temp);
+  r=await ask(3108,"5512345678","198.51.100.22"); data=await r.json();
+  check("Demo cerrada con más de 5 celulares no entrega códigos",r.status===503&&!("demoCode" in data));
+  server.kill("SIGTERM"); await new Promise(r=>setTimeout(r,1000));
   // Webhook real firmado: apiKeyId/concepto/importe/método y secreto corto
   const secret="whsec_"+Buffer.alloc(32,7).toString("base64");
   const db={vendors:[{id:"ven_1",name:"Ana",stallName:"Puesto Ana",ownerPhone:ORG,createdAt:new Date().toISOString()}],sales:[{id:"sal_2",vendorId:"ven_1",description:"Despensa QR",amount:320,status:"pendiente",numRef:"7654321",transactionId:null,chargeMethod:"qr",activeAttemptId:"att_2",paidAt:null,createdAt:new Date().toISOString()},{id:"sal_1",vendorId:"ven_1",description:"Venta real",amount:150,status:"pendiente",numRef:"1234567",transactionId:"txn-real-1",chargeMethod:"qr",activeAttemptId:"att_1",paidAt:null,createdAt:new Date().toISOString()}],tandas:[],participants:[],payments:[],waitlist:[],processedWebhooks:[],chargeAttempts:[{id:"att_1",kind:"cobro",operationId:"sal_1",tandaId:null,participantId:null,method:"qr",amount:150,numRef:"1234567",concept:"Venta real",idempotencyKey:"idem-1",transactionId:"txn-real-1",phoneHash:null,status:"pendiente",expiresAt:new Date(Date.now()+3600_000).toISOString(),createdAt:new Date().toISOString(),paidAt:null},{id:"att_2",kind:"cobro",operationId:"sal_2",tandaId:null,participantId:null,method:"qr",amount:320,numRef:"7654321",concept:"Despensa QR",idempotencyKey:"idem-2",transactionId:null,qrId:"35a13c183a",phoneHash:null,status:"pendiente",expiresAt:new Date(Date.now()+3600_000).toISOString(),createdAt:new Date().toISOString(),paidAt:null}],participantAccounts:[],otpChallenges:[],invitations:[],revokedSessions:[],loginAttempts:[],seeded:false};

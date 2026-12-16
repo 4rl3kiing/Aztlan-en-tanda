@@ -14,7 +14,7 @@ Proyecto para el **Hackatón México 2026 de Pey** · Next.js 16 · API de Pey (
 - **La solución:** una app que se instala desde un enlace en cualquier celular. Cada cuota se paga con **CoDi** desde la app del banco, **Pey** la confirma con un aviso firmado y la aplicación lleva la rotación, los atrasos, las entregas y los reembolsos. Nadie persigue a nadie.
 - **Lo que la distingue:** no solo cobra. Está diseñada para **que la tanda se cumpla**: garantía de una cuota, acuerdo digital con huella, historial de puntualidad, reglas de entrega que la app hace cumplir, huella de la cuenta bancaria contra quien regresa con otro chip, bitácora encadenada y un comprobante automático de cada peso que se mueve.
 - **Y para el tianguis:** un modo de cobro con teclado grande (monto → QR en dos toques), calificaciones que solo puede dejar quien pagó y el corte del día listo para imprimir.
-- **Hecha con cuidado:** 163 pruebas automáticas de punta a punta, configuración que se niega a arrancar si falta algo, y una auditoría de seguridad desde varios ángulos antes de la entrega ([ver abajo](#seguridad-y-auditoría)).
+- **Hecha con cuidado:** 168 pruebas automáticas de punta a punta, configuración que se niega a arrancar si falta algo, y una auditoría de seguridad desde varios ángulos antes de la entrega ([ver abajo](#seguridad-y-auditoría)).
 
 ---
 
@@ -58,7 +58,7 @@ Que una tanda se pueda organizar y pagar por completo desde el celular, con la m
 | Antifraude | Huella de la cuenta bancaria que paga (sin guardar la CLABE), alertas por cuenta de otra persona o cuenta ya usada con otro celular, autorización de la organizadora e historial ligado a la cuenta |
 | App instalable | Se instala desde el navegador del celular en Android y iPhone (PWA), con ícono, pantalla completa, barra inferior y accesos directos; sin tiendas de apps |
 | Cobros del tianguis | Modo tianguis con teclado grande (monto → QR en dos toques), cobro al celular, corte del día y aviso de pagos dobles |
-| Operación | PostgreSQL transaccional, configuración que no arranca si falta algo, 163 pruebas automáticas, modo demo sin dinero real (también desde el celular por un enlace HTTPS) |
+| Operación | PostgreSQL transaccional, configuración que no arranca si falta algo, 168 pruebas automáticas, modo demo sin dinero real (también desde el celular por un enlace HTTPS) |
 
 ### Fuera de alcance por ahora
 
@@ -335,6 +335,18 @@ Una segunda revisión independiente buscó cómo abusar de las cuentas abiertas 
 
 Si se traen datos de antes de este cambio (puestos y tandas sin dueña), `AZTLAN_LEGACY_OWNER_PHONE` se los asigna a un celular.
 
+### Demo cerrada: grabar un cobro real con Pey
+
+Para grabar un pago real con QR sin contratar todavía un proveedor de SMS:
+
+```
+PEY_MOCK=0
+AZTLAN_OTP_DELIVERY=cerrada
+AZTLAN_CLOSED_DEMO_PHONES=5512345678,5511112222   # de 1 a 5 celulares
+```
+
+Los cobros van por la API real de Pey. El código de acceso aparece en pantalla **solo** para esos celulares; cualquier otro recibe "este celular no está autorizado". La app muestra la franja "DEMO CERRADA". Mientras esté encendida, quien tenga la dirección podría entrar con esos celulares, así que se apaga al terminar de grabar: se quita `AZTLAN_OTP_DELIVERY=cerrada` (o se cambia a `webhook` con un proveedor de SMS) y se vuelve a desplegar.
+
 ## Pruebas
 
 ```bash
@@ -343,7 +355,7 @@ npm run build
 npm test
 ```
 
-163 verificaciones de punta a punta: cobros, idempotencia, pagos dobles, webhook con el formato exacto de la documentación de Pey (`datePaid` en segundos, `codiQrId`, prefijo `(dev)` del sandbox), código SMS, invitaciones, acuerdo digital, garantía, reglas de entrega, bitácora (incluida una alterada a propósito, que se detecta), huella de cuenta y alertas antifraude (incluido un webhook real con la misma CLABE desde dos celulares), calificaciones verificadas (enlace firmado, una por compra, sin pagar no se califica), comprobantes (integridad, acceso, enlace firmado y clave de rastreo del aviso real de Pey), permisos entre integrantes (incluida la bitácora sin datos de cuenta de otros), aislamiento entre organizadoras (19 acciones sobre lo ajeno, todas rechazadas), rotación, salida con reposición y reembolso, entrega de la bolsa bloqueada a quien entra de la lista de espera sin pagar sus reposiciones, app instalable (manifest e íconos) y configuración fail-closed, incluido el modo de demo pública. Corren en GitHub Actions en cada cambio. El adaptador de PostgreSQL también se probó contra PostgreSQL 16.
+168 verificaciones de punta a punta: cobros, idempotencia, pagos dobles, webhook con el formato exacto de la documentación de Pey (`datePaid` en segundos, `codiQrId`, prefijo `(dev)` del sandbox), código SMS, invitaciones, acuerdo digital, garantía, reglas de entrega, bitácora (incluida una alterada a propósito, que se detecta), huella de cuenta y alertas antifraude (incluido un webhook real con la misma CLABE desde dos celulares), calificaciones verificadas (enlace firmado, una por compra, sin pagar no se califica), comprobantes (integridad, acceso, enlace firmado y clave de rastreo del aviso real de Pey), permisos entre integrantes (incluida la bitácora sin datos de cuenta de otros), aislamiento entre organizadoras (19 acciones sobre lo ajeno, todas rechazadas), rotación, salida con reposición y reembolso, entrega de la bolsa bloqueada a quien entra de la lista de espera sin pagar sus reposiciones, app instalable (manifest e íconos) y configuración fail-closed, incluido el modo de demo pública. Corren en GitHub Actions en cada cambio. El adaptador de PostgreSQL también se probó contra PostgreSQL 16.
 
 ## Pasar a producción
 
