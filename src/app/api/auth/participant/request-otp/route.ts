@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { hashSecretCode, isSameOrigin } from "@/lib/auth";
 import { uid, withDbLock } from "@/lib/db";
 import { handle, readJson, requireRate, clientIp, HttpError } from "@/lib/http";
-import { deliverOtp, otpDeliveryConfigured } from "@/lib/otp-delivery";
+import { closedDemoPhones, deliverOtp, otpDeliveryConfigured, showsCodeOnScreen } from "@/lib/otp-delivery";
 const OTP_PER_DAY = 10;
 export async function POST(req: Request) {
   return handle(async () => {
@@ -14,6 +14,8 @@ export async function POST(req: Request) {
     requireRate(`otp-ip:${clientIp(req)}`, 10, 600_000);
     requireRate(`otp-phone:${phone}`, 3, 600_000);
     if (!otpDeliveryConfigured()) return NextResponse.json({ error: "La entrega de códigos no está configurada." }, { status: 503 });
+    const closed = closedDemoPhones();
+    if (closed && !closed.has(phone)) return NextResponse.json({ error: "Esta es una demo cerrada: este celular no está autorizado." }, { status: 403 });
     const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
     await withDbLock((db) => {
       // Tope diario por teléfono guardado en la base (no en memoria): sobrevive
@@ -27,9 +29,8 @@ export async function POST(req: Request) {
     });
     await deliverOtp(phone, code);
     // Respuesta genérica: no confirma registro. El código solo se muestra en
-    // pantalla con entrega "demo", que la configuración permite únicamente en
-    // modo mock con APP_URL local (sin dinero real ni usuarios reales).
-    const demo = process.env.AZTLAN_OTP_DELIVERY === "demo";
-    return NextResponse.json({ ok: true, message: "Si el teléfono puede recibir códigos, se envió uno.", ...(demo ? { demoCode: code } : {}) });
+    // pantalla con entrega "demo" (modo mock con APP_URL local, sin dinero
+    // real) o "cerrada" (solo los celulares autorizados para grabar la demo).
+    return NextResponse.json({ ok: true, message: "Si el teléfono puede recibir códigos, se envió uno.", ...(showsCodeOnScreen(phone) ? { demoCode: code } : {}) });
   });
 }
